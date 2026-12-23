@@ -120,12 +120,14 @@ async function readRare(b, from) {
   return native(png, 'image/png');
 }
 
-// For smaller files: how much quality to keep, and the longest side in pixels.
+// quality: 0 to 100. The formats count differently, so each gets its own number
+// for about the same look. colours: for PNG, which otherwise loses nothing.
+const howTo = (quality, colours = 0) => ({ jpg: quality, webp: Math.max(5, quality - 3), avif: Math.round(quality * 0.68), jxl: Math.max(5, quality - 6), colours });
 const LEVEL = {
-  best: { jpg: 0.92, webp: 0.88, avif: 65, jxl: 85, side: Infinity },
-  small: { jpg: 0.76, webp: 0.75, avif: 52, jxl: 72, side: 4096 },
-  tiny: { jpg: 0.62, webp: 0.6, avif: 42, jxl: 58, side: 2048 },
+  small: { how: howTo(76, 256), side: 4096 },
+  tiny: { how: howTo(62, 128), side: 2048 },
 };
+const BEST = howTo(92);
 
 function shrink(image, side) {
   const k = side / Math.max(image.width, image.height);
@@ -167,31 +169,30 @@ function sample(data, alpha) {
 }
 
 const writers = {
-  png: async (img, size = 'best') => {
-    if (size === 'best') return canvasEncode(img, 'image/png');
+  png: async (img, how = BEST) => {
+    if (!how.colours) return canvasEncode(img, 'image/png');
     const { encodePng8 } = await import('./png8.js');
-    return encodePng8(img, size === 'tiny' ? 128 : 256);
+    return encodePng8(img, how.colours);
   },
-  jpg: async (img, size = 'best') => {
+  jpg: async (img, how = BEST) => {
     const flat = plain(simple.onWhite(img));
-    if (size === 'best') return canvasEncode(flat, 'image/jpeg', LEVEL.best.jpg);
+    if (how.jpg > 85) return canvasEncode(flat, 'image/jpeg', how.jpg / 100);
     const { default: encode } = await import('@jsquash/jpeg/encode.js'); // MozJPEG makes smaller files
-    return new Uint8Array(await encode(flat, { quality: LEVEL[size].jpg * 100 }));
+    return new Uint8Array(await encode(flat, { quality: how.jpg }));
   },
-  webp: async (img, size = 'best') => {
-    const quality = LEVEL[size].webp;
-    const done = await canvasEncode(img, 'image/webp', quality);
+  webp: async (img, how = BEST) => {
+    const done = await canvasEncode(img, 'image/webp', how.webp / 100);
     if (done) return done;
     const { default: encode } = await import('@jsquash/webp/encode.js'); // Safari
-    return new Uint8Array(await encode(img, { quality: quality * 100 }));
+    return new Uint8Array(await encode(img, { quality: how.webp }));
   },
-  avif: async (img, size = 'best') => {
+  avif: async (img, how = BEST) => {
     const { default: encode } = await import('@jsquash/avif/encode.js');
-    return new Uint8Array(await encode(img, { quality: LEVEL[size].avif, speed: 8 }));
+    return new Uint8Array(await encode(img, { quality: how.avif, speed: 8 }));
   },
-  jxl: async (img, size = 'best') => {
+  jxl: async (img, how = BEST) => {
     const { default: encode } = await import('@jsquash/jxl/encode.js');
-    return new Uint8Array(await encode(img, { quality: LEVEL[size].jxl, effort: 4 }));
+    return new Uint8Array(await encode(img, { quality: how.jxl, effort: 4 }));
   },
   gif: async (img) => {
     const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
@@ -231,11 +232,11 @@ const writers = {
     }
     return simple.packIco(images);
   },
-  pdf: async (img) => {
+  pdf: async (img, how = BEST) => {
     const { PDFDocument } = await import('pdf-lib');
     const doc = await PDFDocument.create();
     const alpha = hasAlpha(img);
-    const bytes = alpha ? await writers.png(img) : await writers.jpg(img);
+    const bytes = alpha ? await writers.png(img) : await writers.jpg(img, how);
     const picture = alpha ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
     // Fit the picture on an A4 page, turned to match it.
     const [short, long] = [595.28, 841.89];
@@ -248,14 +249,38 @@ const writers = {
   },
 };
 
-export async function convertImage({ from, to, bytes, bitmap, cut, base, size = 'best' }, report) {
+// Tries lower quality first and a smaller picture after that, until it fits.
+async function fitUnder(image, to, limit, report) {
+  let bytes;
+  for (const how of [howTo(80, 256), howTo(66, 128), howTo(52, 64), howTo(38, 32)]) {
+    bytes = await writers[to](image, how);
+    if (bytes.length <= limit) return bytes;
+  }
+  let side = Math.max(image.width, image.height);
+  for (let i = 0; i < 8 && side > 64; i++) {
+    report('Making it smaller…');
+    side = Math.floor(side * Math.min(0.9, Math.max(0.3, Math.sqrt(limit / bytes.length) * 0.97)));
+    image = shrink(image, side);
+    bytes = await writers[to](image, howTo(52, 64));
+    if (bytes.length <= limit) break;
+  }
+  return bytes;
+}
+
+export async function convertImage({ from, to, bytes, bitmap, cut, mask, logo, changes, touch, base, size = 'best', settings = {} }, report) {
   let image = bitmap ? pixels(bitmap) : FORMATS[from].raw ? await readRaw(bytes) : await (readers[from] ?? readRare)(bytes, from);
   let picture;
   if (cut) {
     const { removeBackground, preview } = await import('./cutout.js');
-    image = await removeBackground(image, base, report);
+    const original = image;
+    let plain;
+    ({ image, mask, plain } = await removeBackground(image, { mask, logo, changes, settings, base, report }));
+    // For touching up: the picture before and after, not too large.
+    if (touch) return [{ name: '', bytes: new Uint8Array(await (await preview(plain, 1400, 1400)).arrayBuffer()), preview: await preview(original, 1400, 1400), mask }];
     picture = await preview(image);
   }
-  image = shrink(image, LEVEL[size].side);
-  return [{ name: '', bytes: await writers[to](image, size), preview: picture }];
+  const level = LEVEL[size];
+  if (to !== 'ico') image = shrink(image, Math.min(level?.side ?? Infinity, Number(settings.side) || Infinity));
+  const done = settings.limit ? await fitUnder(image, to, settings.limit, report) : await writers[to](image, level?.how ?? howTo(settings.quality ? settings.quality + 2 : 92));
+  return [{ name: '', bytes: done, preview: picture, mask }];
 }

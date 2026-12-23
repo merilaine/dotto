@@ -3,6 +3,7 @@ import '@fontsource-variable/roboto-mono';
 import { FAMILIES, FORMATS, SIZES, hasSizes, noteFor, plannedFamily, readable, smallerFormat, targetsFor, why } from './formats.js';
 import { detect } from './detect.js';
 import { convert, zip } from './convert.js';
+import { SETTINGS, changed, loadSettings, normal, saveSettings } from './settings.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -66,6 +67,9 @@ const TOOLS = {
 };
 for (const tool of Object.values(TOOLS)) Object.assign(tool, { items: [], openId: 0, busy: false, stopper: null });
 
+const settings = loadSettings();
+let settingsOpen = false;
+
 let current = null; // the name of the open tool, or null on the home page
 let nextId = 1;
 let wanted = null; // chosen on the home page, e.g. "HEIC to JPG"
@@ -85,6 +89,12 @@ function pick(name, choice = null) {
 }
 
 picker.addEventListener('change', () => addFiles(pickFor, [...picker.files]));
+
+// In "Make smaller" photos can be saved in another format, chosen in the settings.
+function shrinkTo(from) {
+  const { format } = settings.smaller;
+  return format !== 'same' && FORMATS[from].family === 'images' && from !== 'gif' ? format : smallerFormat(from);
+}
 
 function refusal(name, file, from) {
   if (!from) {
@@ -114,7 +124,7 @@ async function addFiles(name, files) {
       item.family = FORMATS[from].family;
       if (name === 'background') item.to = 'png';
       else if (name === 'smaller') {
-        item.to = smallerFormat(from);
+        item.to = shrinkTo(from);
         item.size = 'small';
       } else {
         const { all, best } = targetsFor(from);
@@ -172,6 +182,8 @@ function settle(item) {
   item.size = !hasSizes(item.from, item.to) ? 'best' : item.to === 'gif' && item.size === 'best' ? 'small' : item.size;
 }
 
+const megabytes = (n) => `${n} MB`;
+
 function forget(item) {
   if (item.result?.previewUrl) URL.revokeObjectURL(item.result.previewUrl);
   item.result = undefined;
@@ -191,7 +203,11 @@ async function run(name, item) {
   forget(item);
   item.progress = cut ? 'Removing the background…' : name === 'smaller' ? 'Making it smaller…' : 'Converting…';
   render();
-  const { from, to, size } = item;
+  const { from, to } = item;
+  const own = { ...settings[name] };
+  let { size } = item;
+  if (name === 'convert' && FORMATS[from].family === 'video' && FORMATS[to].family === 'video') size = own.video;
+  if (own.limit) own.limit = own.limit * 1_000_000;
   const report = (text) => {
     item.progress = text;
     const line = document.querySelector(`#detail-${item.id}`);
@@ -199,7 +215,10 @@ async function run(name, item) {
   };
   try {
     const clip = name === 'convert' && hasSizes(from, to) ? item.clip : null;
-    item.result = await convert(item.file, from, to, { cut, size, clip, report, signal });
+    if (own.limit && from === to && item.file.size <= own.limit) item.result = { name: item.file.name, blob: item.file, same: true, under: true };
+    else item.result = await convert(item.file, from, to, { cut, mask: item.mask, logo: item.logo, changes: item.changes, size, clip, settings: own, onlySmaller: name === 'smaller', report, signal });
+    if (item.result.same && own.limit && item.file.size <= own.limit) item.result.under = true;
+    item.mask = item.result.mask;
     if (item.result.preview) item.result.previewUrl = URL.createObjectURL(item.result.preview);
     item.status = 'done';
   } catch (e) {
@@ -213,6 +232,7 @@ async function runAll(name) {
   const tool = TOOLS[name];
   if (tool.busy) return;
   tool.busy = true;
+  tool.changed = false;
   tool.stopper = new AbortController();
   tool.openId = 0;
   while (!tool.stopper.signal.aborted) {
@@ -262,8 +282,8 @@ function weight(bytes) {
 
 const less = (before, after) => `${Math.round((1 - after / before) * 100)}% smaller`;
 
-function segments(item, options, value, onpick) {
-  return h('div', { class: 'sizes', role: 'group', 'aria-label': 'File size' }, options.map(([id, text]) =>
+function segments(item, options, value, onpick, label = 'File size') {
+  return h('div', { class: 'sizes', role: 'group', 'aria-label': label }, options.map(([id, text]) =>
     h('button', {
       type: 'button', 'aria-pressed': String(value === id), disabled: item.status === 'working', 'data-key': `${id}-size-${item.id}`,
       onclick: () => value !== id && onpick(id),
@@ -324,9 +344,11 @@ function detailOf(name, item) {
   const before = item.file.size;
   if (item.status === 'working') return item.progress;
   if (item.status !== 'done') return weight(before);
+  if (item.result.under) return `${weight(before)}. Already under ${megabytes(settings.smaller.limit)}.`;
   if (item.result.same) return `${weight(before)}. It cannot get smaller this way, so nothing was changed.`;
   const after = item.result.blob.size;
   if (name === 'background') return `PNG, ${weight(after)}`;
+  if (name === 'smaller' && settings.smaller.limit && after > settings.smaller.limit * 1_000_000) return `${weight(before)} → ${weight(after)}. It cannot get under ${megabytes(settings.smaller.limit)}.`;
   return `${weight(before)} → ${weight(after)}${after < before * 0.95 ? `, ${less(before, after)}` : ''}`;
 }
 
@@ -336,8 +358,34 @@ function noteOf(name, item) {
   if (name === 'background') return item.from === 'gif' ? 'Only the first frame of an animated GIF is used.' : '';
   if (item.from !== item.to) return `The new file is ${['mp3', 'mp4'].includes(item.to) ? 'an' : 'a'} ${label(item.to)}.`;
   if (item.from === 'gif') return 'For a much smaller file, convert the GIF to MP4 instead.';
-  if (item.size === 'tiny') return { images: 'Also limits the picture to 2048 pixels.', video: 'Also limits the video to 720p.' }[item.family] ?? '';
+  if (item.size === 'tiny' && !settings.smaller.limit) return { images: 'Also limits the picture to 2048 pixels.', video: 'Also limits the video to 720p.' }[item.family] ?? '';
   return '';
+}
+
+async function openTouchUp(item) {
+  const tool = TOOLS.background;
+  if (tool.busy) return;
+  tool.busy = true;
+  render();
+  let changes = null;
+  try {
+    const { mask, logo } = item;
+    const pictures = await convert(item.file, item.from, 'png', { cut: true, mask, logo, touch: true });
+    const { touchUp } = await import('./touchup.js');
+    changes = await touchUp({ name: item.file.name, before: pictures.preview, after: pictures.blob, changes: item.changes ?? [] });
+  } catch (e) {
+    item.error = e.message;
+  }
+  tool.busy = false;
+  if (changes) await redo(item, { changes });
+  else render();
+  document.querySelector(`[data-key="touch-${item.id}"]`)?.focus();
+}
+
+async function redo(item, more) {
+  Object.assign(item, more, { status: 'ready' });
+  forget(item);
+  await runAll('background');
 }
 
 function row(name, item) {
@@ -352,8 +400,8 @@ function row(name, item) {
   let action;
   if (useful(item) && name === 'background') {
     action = h('div', { class: 'save' },
-      button('PNG, see-through', 'dark', () => save(item.result), { 'data-key': `act-${item.id}` }),
-      button('JPG, white', 'outline', () => saveOnWhite(item)));
+      button(settings.background.background === 'none' ? 'PNG, see-through' : 'PNG', 'dark', () => save(item.result), { 'data-key': `act-${item.id}` }),
+      button(settings.background.background === 'none' ? 'JPG, white' : 'JPG', 'outline', () => saveOnWhite(item)));
   } else if (useful(item)) action = button('Download', 'dark', () => save(item.result), { 'aria-label': `Download ${item.result.name}`, 'data-key': `act-${item.id}` });
   else action = button('Remove', 'outline', remove, { disabled: status === 'working', 'aria-label': `Remove ${file.name} from the list` });
 
@@ -367,14 +415,96 @@ function row(name, item) {
       h('div', { class: 'who' }, art(item.family),
         h('div', { class: 'names' }, h('div', { class: 'name' }, file.name), h('div', { class: 'mono small', id: `detail-${item.id}` }, detailOf(name, item)))),
       ok && name === 'convert' && formatButton(item),
-      ok && name === 'smaller' && segments(item, SIZES.slice(1), item.size, pickSize),
+      ok && name === 'smaller' && !settings.smaller.limit && segments(item, SIZES.slice(1), item.size, pickSize),
       action),
     ok && name === 'convert' && hasSizes(item.from, item.to) && h('div', { class: 'options' }, segments(item, SIZES, item.size, pickSize), clipChoice(item)),
     item.error && h('p', { class: 'problem' }, item.error),
+    status === 'done' && name === 'background' && h('div', { class: 'options' },
+      segments(item, [['object', 'Photo'], ['logo', 'Logo or text']], item.logo ? 'logo' : 'object', (v) => redo(item, { logo: v === 'logo', changes: [] }), 'What to keep'),
+      h('button', { type: 'button', class: 'outline', 'data-key': `touch-${item.id}`, disabled: TOOLS.background.busy, onclick: () => openTouchUp(item) }, 'Touch up')),
     note && h('p', { class: 'note' }, note),
     ok && name === 'convert' && TOOLS.convert.openId === item.id && status !== 'working' && formatPanel(item),
     status === 'done' && item.result.previewUrl && h('div', { class: 'preview' }, h('img', { src: item.result.previewUrl, alt: `${file.name} without its background` })));
 }
+
+/* ---------- Settings ---------- */
+
+function setSetting(name, id, value) {
+  const tool = TOOLS[name];
+  settings[name] = id ? { ...settings[name], [id]: value } : normal(name);
+  saveSettings(settings);
+  const fields = SETTINGS[name].filter((f) => !id || f.id === id);
+  let again = false;
+  for (const item of tool.items) {
+    if (item.status === 'unsupported' || !fields.some((f) => f.for.includes(item.family))) continue;
+    if (name === 'smaller') item.to = shrinkTo(item.from);
+    if (item.status !== 'ready') {
+      again = true;
+      Object.assign(item, { status: 'ready', error: '' });
+      forget(item);
+    }
+  }
+  tool.changed = again;
+  // A cut out photo only has to be painted again, which is quick.
+  if (again && name === 'background') runAll(name);
+  render(id ? `set-${id}` : 'set-reset');
+}
+
+function control(name, field) {
+  const value = settings[name][field.id];
+  const props = { id: `set-${field.id}`, 'data-key': `set-${field.id}`, disabled: TOOLS[name].busy, 'aria-describedby': field.hint && `hint-${field.id}` };
+  const set = (v) => setSetting(name, field.id, v);
+  if (field.kind === 'choice') {
+    return h('select', { ...props, onchange: (e) => set(e.target.value) }, field.options.map(([id, text]) => h('option', { value: id, selected: id === value }, text)));
+  }
+  if (field.kind === 'range') {
+    const show = h('output', { for: props.id }, String(value));
+    return h('div', { class: 'range' }, h('input', { ...props, type: 'range', min: field.min, max: field.max, step: field.step, value, oninput: (e) => { show.textContent = e.target.value; }, onchange: (e) => set(Number(e.target.value)) }), show);
+  }
+  if (field.kind === 'number') {
+    return h('input', {
+      ...props, type: 'number', min: field.min, max: field.max, step: 'any', value, placeholder: field.placeholder, inputmode: 'decimal',
+      onchange: (e) => {
+        const n = Number(e.target.value);
+        const next = e.target.value.trim() && n > 0 ? Math.min(field.max, Math.max(field.min, n)) : '';
+        if (next !== value) set(next);
+        else e.target.value = value;
+      },
+    });
+  }
+  if (field.kind === 'colour') return h('input', { ...props, type: 'color', value, onchange: (e) => set(e.target.value) });
+  return h('input', { ...props, type: 'checkbox', checked: value, onchange: (e) => set(e.target.checked) });
+}
+
+let settingsShown = '';
+
+function renderSettings() {
+  const name = current;
+  const tool = TOOLS[name];
+  const families = new Set(tool.items.filter((i) => i.status !== 'unsupported').map((i) => i.family));
+  // Only what matters for the files in the list. With an empty list: everything.
+  const fields = SETTINGS[name].filter((f) => (!families.size || f.for.some((x) => families.has(x))) && (!f.when || f.when(settings[name])));
+  const count = changed(name, settings[name]);
+  // Leave the controls alone while someone may be using them.
+  const state = JSON.stringify([name, settingsOpen, tool.busy, settings[name], fields.map((f) => f.id)]);
+  if (state === settingsShown) return;
+  settingsShown = state;
+  const button = $('#settings-button');
+  button.setAttribute('aria-expanded', String(settingsOpen));
+  button.replaceChildren(icon('M2 5h7M13 5h3M2 13h3M9 13h7M11 3v4M7 11v4'), 'Settings', count ? h('span', { class: 'count' }, `${count} changed`) : '');
+  $('#settings').hidden = !settingsOpen;
+  $('#settings').replaceChildren(
+    ...fields.map((f) => h('div', { class: `field is-${f.kind}` },
+      f.kind === 'switch' ? h('label', {}, control(name, f), f.label) : [h('label', { for: `set-${f.id}` }, f.label), control(name, f)],
+      f.hint && h('p', { class: 'hint', id: `hint-${f.id}` }, f.hint))),
+    ...(count ? [h('button', { type: 'button', class: 'outline', 'data-key': 'set-reset', disabled: tool.busy, onclick: () => setSetting(name) }, 'Back to normal')] : []),
+  );
+}
+
+$('#settings-button').addEventListener('click', () => {
+  settingsOpen = !settingsOpen;
+  renderSettings();
+});
 
 /* ---------- The tool page ---------- */
 
@@ -397,7 +527,7 @@ function summary(name, tool) {
   }
   if (ready) {
     const start = { convert: ready === 1 ? 'Convert' : 'Convert all', background: 'Remove background', smaller: 'Make smaller' }[name];
-    const sub = name !== 'convert' ? 'Stopped. You can go on whenever you like.' : ready === 1 ? 'We picked a format. Change it if you like.' : 'We picked a format for each file. Change it if you like.';
+    const sub = tool.changed ? 'The settings have changed. Start again to use them.' : name !== 'convert' ? 'Stopped. You can go on whenever you like.' : ready === 1 ? 'We picked a format. Change it if you like.' : 'We picked a format for each file. Change it if you like.';
     return { heading: `${plural(ready, word)} ready`, sub, button: start, act: () => runAll(name) };
   }
   if (good) {
@@ -437,6 +567,7 @@ function render(focusKey) {
     $('#empty-choose').textContent = tool.choose;
     $('#empty-art').src = tool.art;
   }
+  renderSettings();
   $('#files').replaceChildren(...tool.items.map((i) => row(current, i)));
   if (key) document.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
 }

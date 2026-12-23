@@ -38,7 +38,7 @@ Free, in your browser, and your files never leave your device.
     <td width="33%" valign="top">
       <a href="https://merilaine.github.io/dotto/#background"><img src="public/cutout.webp" alt="" width="100%"></a><br><br>
       <b><a href="https://merilaine.github.io/dotto/#background">Remove background</a></b><br>
-      Drop a photo and the person or object is cut out right away. Save it as a see-through PNG or a JPG on white.
+      Drop a photo and the person or object is cut out right away. For a logo, choose "Logo or text" and only the drawing stays.
     </td>
     <td width="33%" valign="top">
       <a href="https://merilaine.github.io/dotto/#smaller"><img src="public/smaller.webp" alt="" width="100%"></a><br><br>
@@ -61,6 +61,18 @@ Free, in your browser, and your files never leave your device.
 - **A GIF from a part of a video.** Choose where it starts and how long it is.
 - **The sound of a video as MP3.** Song titles and covers stay where the format allows it.
 - **Tables** between Excel, LibreOffice, CSV, JSON, XML and YAML, in any direction.
+
+## Yours to adjust
+
+Everything works without touching a setting. If you want more control, press **Settings** in a tool. Dotto remembers your choices on your device.
+
+| | What you can set |
+|---|---|
+| **Convert** | Photo quality and size, video quality and size, sound quality, video without sound, commas or semicolons in CSV |
+| **Remove background** | See-through, white, black or your own colour, softer or sharper edges, cutting off the empty space |
+| **Make smaller** | A limit in MB that the file has to fit under, photo format and size, video size, video without sound |
+
+Did the cutout miss something? **Touch up** lets you click a colour to remove it, erase what is left over and bring back what is missing.
 
 ## All formats
 

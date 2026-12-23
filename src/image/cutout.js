@@ -1,6 +1,7 @@
 // Removes the background with the IS-Net model. It runs on the device: the
 // model is downloaded once and the picture never leaves the browser.
 import * as ort from 'onnxruntime-web/wasm';
+import { apply, keepDrawing } from './touch.js';
 
 const SIDE = 1024; // the size the model works at
 const PARTS = ['cutout-1.bin', 'cutout-2.bin'];
@@ -107,27 +108,80 @@ function nearbyColours(small, mask, w, h) {
   return { front: pack(at(true)), back: pack(at(false)) };
 }
 
-export async function removeBackground(image, base, report) {
+// Finds the object. Slow, so the answer is kept for when only a setting changes.
+async function findObject(small, base, report) {
   session ??= await load(base, report);
   report('Removing the background…');
-
-  const { width, height } = image;
-  const full = context(width, height);
-  full.putImageData(image, 0, 0);
-  const small = resize(full.canvas, SIDE, SIDE).getImageData(0, 0, SIDE, SIDE).data;
-
   const n = SIDE * SIDE;
   const input = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) input[c * n + i] = small[i * 4 + c] / 255 - 0.5;
   const result = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, SIDE, SIDE]) });
-  const mask = Float32Array.from(result[session.outputNames[0]].data);
-
+  const found = result[session.outputNames[0]].data;
   let top = 0;
-  for (const v of mask) if (v > top) top = v;
+  for (const v of found) if (v > top) top = v;
   if (top < 0.3) throw new Error('Dotto could not find an object in this picture. Try one with a clear subject.');
+  const mask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) mask[i] = Math.min(255, Math.max(0, ((found[i] / top - 0.03) / 0.94) * 255));
+  return mask;
+}
+
+const BACKGROUND = { white: [255, 255, 255], black: [0, 0, 0] };
+
+// Cuts off rows and columns without a visible part of the object.
+function crop(image) {
+  const { width, height, data } = image;
+  let [left, top, right, bottom] = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] < 20) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      bottom = y;
+    }
+  }
+  if (right < 0) return image;
+  const space = Math.round(Math.max(right - left, bottom - top) * 0.02);
+  [left, top] = [Math.max(0, left - space), Math.max(0, top - space)];
+  [right, bottom] = [Math.min(width - 1, right + space), Math.min(height - 1, bottom + space)];
+  const out = new ImageData(right - left + 1, bottom - top + 1);
+  for (let y = 0; y < out.height; y++) {
+    const from = ((y + top) * width + left) * 4;
+    out.data.set(data.subarray(from, from + out.width * 4), y * out.width * 4);
+  }
+  return out;
+}
+
+function paint(image, [r, g, b]) {
+  const { data } = image;
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3] / 255;
+    data[i] = data[i] * a + r * (1 - a);
+    data[i + 1] = data[i + 1] * a + g * (1 - a);
+    data[i + 2] = data[i + 2] * a + b * (1 - a);
+    data[i + 3] = 255;
+  }
+}
+
+// known: the mask from an earlier run with the same picture
+export async function removeBackground(image, { mask: known, logo, changes = [], settings, base, report }) {
+  if (logo) {
+    // Try the whole picture first: a logo on a plain ground needs no model.
+    const out = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
+    if (keepDrawing(out)) return { image: finish(out, image, changes, settings), mask: known, plain: out };
+  }
+  const { width, height } = image;
+  const full = context(width, height);
+  full.putImageData(image, 0, 0);
+  const small = resize(full.canvas, SIDE, SIDE).getImageData(0, 0, SIDE, SIDE).data;
+  const found = known ?? (await findObject(small, base, report));
+
+  const n = SIDE * SIDE;
+  let mask = Float32Array.from(found, (v) => v / 255);
+  if (settings.edges === 'soft') mask = blur(mask, SIDE, SIDE, 2);
+  if (settings.edges === 'sharp') mask = mask.map((v) => Math.min(1, Math.max(0, (v - 0.62) * 3.2 + 0.5)));
   const maskImage = new ImageData(SIDE, SIDE);
   for (let i = 0; i < n; i++) {
-    mask[i] = Math.min(1, Math.max(0, (mask[i] / top - 0.03) / 0.94));
     maskImage.data[i * 4] = mask[i] * 255;
     maskImage.data[i * 4 + 3] = 255;
   }
@@ -160,14 +214,30 @@ export async function removeBackground(image, base, report) {
       out.data[o + 3] = out.data[o + 3] * a;
     }
   }
+  if (logo) keepDrawing(out);
+  return { image: finish(out, image, changes, settings), mask: found, plain: out };
+}
+
+// The changes made by hand, then the settings for the result.
+function finish(plain, original, changes, settings) {
+  let out = plain;
+  if (changes.length) {
+    out = new ImageData(new Uint8ClampedArray(plain.data), plain.width, plain.height);
+    for (const change of changes) apply(out, original, change);
+  }
+  if (settings.crop) out = crop(out);
+  if (settings.background && settings.background !== 'none') {
+    if (out === plain) out = new ImageData(new Uint8ClampedArray(plain.data), plain.width, plain.height);
+    paint(out, BACKGROUND[settings.background] ?? [1, 3, 5].map((i) => parseInt(settings.colour.slice(i, i + 2), 16)));
+  }
   return out;
 }
 
 // A small picture to show on the page.
-export async function preview(image) {
+export async function preview(image, wide = 900, tall = 640) {
   const ctx = context(image.width, image.height);
   ctx.putImageData(image, 0, 0);
-  const k = Math.min(1, 900 / image.width, 640 / image.height);
+  const k = Math.min(1, wide / image.width, tall / image.height);
   const canvas = resize(ctx.canvas, Math.max(1, Math.round(image.width * k)), Math.max(1, Math.round(image.height * k))).canvas;
   return canvas.convertToBlob({ type: 'image/png' });
 }

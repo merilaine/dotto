@@ -81,11 +81,15 @@ export async function zip(entries) {
 }
 
 // Returns { name, blob } ready to download.
-// cut: remove the background first. report(text) is called with news on the way.
-export async function convert(file, from, to, { cut = false, size = 'best', clip = null, report = () => {}, signal } = {}) {
+// cut: remove the background first. mask: the object as found in an earlier run.
+// logo: keep only the drawing. changes: made by hand, see src/image/touch.js.
+// touch: give the pictures to touch up instead.
+// settings: see src/settings.js. onlySmaller: keep the original if it is smaller.
+// report(text) is called with news on the way.
+export async function convert(file, from, to, { cut = false, mask, logo, changes, touch, size = 'best', clip = null, settings = {}, onlySmaller = false, report = () => {}, signal } = {}) {
   const moving = from === 'gif' && !cut && ['gif', 'webp', 'mp4', 'webm'].includes(to);
   const kind = moving || ['video', 'audio'].includes(FORMATS[from].family) ? 'media' : 'other';
-  const job = { id: nextId++, from, to, cut, size, clip, base: document.baseURI };
+  const job = { id: nextId++, from, to, cut, mask, logo, changes, touch, size, clip, settings, base: document.baseURI };
   const transfer = [];
   if (from === 'svg') {
     job.bitmap = await drawSvg(file);
@@ -126,7 +130,7 @@ export async function convert(file, from, to, { cut = false, size = 'best', clip
     blob: new Blob([f.bytes], { type: mime }),
   }));
   // Some files are already as small as they get. Then the original is the best one.
-  if (size !== 'best' && !cut && !clip && out[0].blob.size >= file.size) return { name: file.name, blob: file, same: true };
-  if (out.length === 1) return { ...out[0], preview: files[0].preview };
+  if (onlySmaller && out[0].blob.size >= file.size) return { name: file.name, blob: file, same: true };
+  if (out.length === 1) return { ...out[0], preview: files[0].preview, mask: files[0].mask };
   return { name: `${base}.zip`, blob: await zip(out) };
 }

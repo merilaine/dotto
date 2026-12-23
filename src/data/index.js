@@ -140,12 +140,13 @@ async function writeTree(to, tree) {
   return utf8('<?xml version="1.0" encoding="UTF-8"?>\n' + builder.build(treeToXmlShape(tree)));
 }
 
-export async function convertData({ from, to, bytes }) {
+export async function convertData({ from, to, bytes, settings = {} }) {
+  const comma = settings.separator ?? ',';
   const one = (b) => [{ name: '', bytes: b }];
   if (TREES.includes(from)) {
     const tree = await readTree(from, bytes);
     if (TREES.includes(to)) return one(await writeTree(to, tree));
-    return writeSheets(treeToSheets(tree), to);
+    return writeSheets(treeToSheets(tree), to, comma);
   }
   if (BOOKS.includes(from)) {
     const XLSX = await loadXlsx();
@@ -153,18 +154,18 @@ export async function convertData({ from, to, bytes }) {
     if (to === 'ods') datesForOds(XLSX, wb);
     if (BOOKS.includes(to)) return one(writeBook(XLSX, wb, to));
     const sheets = bookToSheets(XLSX, wb);
-    return TREES.includes(to) ? one(await writeTree(to, sheetsToTree(sheets))) : writeSheets(sheets, to);
+    return TREES.includes(to) ? one(await writeTree(to, sheetsToTree(sheets))) : writeSheets(sheets, to, comma);
   }
   const rows = parseDelimited(decodeText(bytes), from === 'tsv' ? '\t' : undefined);
   const sheets = [{ name: 'Sheet1', rows }];
-  return TREES.includes(to) ? one(await writeTree(to, sheetsToTree(sheets, true))) : writeSheets(sheets, to, true);
+  return TREES.includes(to) ? one(await writeTree(to, sheetsToTree(sheets, true))) : writeSheets(sheets, to, comma, true);
 }
 
-async function writeSheets(sheets, to, guess = false) {
+async function writeSheets(sheets, to, comma, guess = false) {
   if (BOOKS.includes(to)) {
     const XLSX = await loadXlsx();
     return [{ name: '', bytes: writeBook(XLSX, sheetsToBook(XLSX, sheets, to, guess), to) }];
   }
-  const d = to === 'tsv' ? '\t' : ',';
+  const d = to === 'tsv' ? '\t' : comma;
   return sheets.map((s) => ({ name: sheets.length > 1 ? s.name : '', bytes: utf8(writeDelimited(s.rows, d)) }));
 }

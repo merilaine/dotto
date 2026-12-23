@@ -80,10 +80,15 @@ export async function describe(input, ext) {
     core.reset();
     const text = log.join('\n');
     const video = /Stream #.*?Video: ((?:(?!attached pic).)*)$/m.exec(text)?.[1] ?? '';
+    const [width, tall] = /, (\d{2,5})x(\d{2,5})/.exec(video)?.slice(1).map(Number) ?? [0, 0];
+    const rate = Number(/([\d.]+) fps/.exec(video)?.[1] ?? 30);
     return {
       hdr: /smpte2084/.test(video) ? 'pq' : /arib-std-b67/.test(video) ? 'hlg' : '',
-      dots: (/, (\d{2,5})x(\d{2,5})/.exec(video)?.slice(1).reduce((a, b) => a * b, 1) ?? 0) * Number(/([\d.]+) fps/.exec(video)?.[1] ?? 30), // each second
-      height: Math.min(...(/, (\d{2,5})x(\d{2,5})/.exec(video)?.slice(1).map(Number) ?? [0])),
+      width,
+      tall,
+      rate,
+      dots: width * tall * rate, // each second
+      height: Math.min(width, tall),
       seconds: seconds(...(/Duration: (\d+):(\d+):([\d.]+)/.exec(text)?.slice(1) ?? [0, 0, 0])),
       video: Boolean(video),
       audio: /Stream #.*Audio:/.test(text),

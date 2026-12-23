@@ -14,7 +14,7 @@ const percent = (p) => `${Math.floor(p * 100)}%`;
 // The fast way: the browser's own video engine, which can use the graphics
 // card. Tracks that already fit are copied without losing quality.
 // Returns null when the browser cannot do this conversion.
-async function convertFast(file, from, to, size, report) {
+async function convertFast(file, from, to, size, settings, plan, report) {
   if (!FAST_IN.includes(from) || !FAST_OUT[to]) return null;
   const mb = await import('mediabunny');
   const [videoCodec, audioCodec] = FAST_OUT[to];
@@ -34,9 +34,10 @@ async function convertFast(file, from, to, size, report) {
     const old = (file.size * 8) / seconds;
     // HEVC needs about half the bits of the older formats.
     const limit = Math.max(150_000, (old - 100_000) * (SHARE[size] ?? (from === 'hevc' ? 2 : 1.3)));
+    const budget = plan(seconds, track.displayWidth, track.displayHeight, averagePacketRate);
     // The shorter side counts, so upright phone videos keep their shape.
     const [w, h] = [track.displayWidth, track.displayHeight];
-    const k = size === 'best' ? 1 : Math.min(1, LEVEL[size].height / Math.min(w, h));
+    const k = Math.min(1, (budget?.height ?? Math.min(size === 'best' ? Infinity : LEVEL[size].height, Number(settings.height) || Infinity)) / Math.min(w, h));
     const even = (n) => Math.round((n * k) / 2) * 2;
     const usual = even(w) * even(h) * averagePacketRate * { best: 0.14, small: 0.08, tiny: 0.05 }[size];
     const target = new mb.BufferTarget();
@@ -44,15 +45,15 @@ async function convertFast(file, from, to, size, report) {
     let canvas = null;
     const sound = await input.getPrimaryAudioTrack();
     // Asking for a quality means encoding again, so leave it out where a copy will do.
-    const copyVideo = size === 'best' && !hdr && (await track.getCodec()) === videoCodec;
-    const copySound = size !== 'tiny' && sound && (await sound.getCodec()) === audioCodec;
+    const copyVideo = size === 'best' && !hdr && k === 1 && (await track.getCodec()) === videoCodec;
+    const copySound = size !== 'tiny' && !budget && sound && (await sound.getCodec()) === audioCodec;
     const conversion = await mb.Conversion.init({
       input,
       output: new mb.Output({ format: new Format(), target }),
       tracks: 'primary',
       video: {
         codec: videoCodec,
-        ...(!copyVideo && { quality: new mb.Quality({ bitrate: Math.round(Math.min(limit, usual)) }) }),
+        ...(!copyVideo && { quality: new mb.Quality({ bitrate: budget ? budget.video * 1000 : Math.round(Math.min(limit, usual)) }) }),
         ...(size !== 'best' && { forceTranscode: true }),
         ...(k < 1 && { width: even(w), height: even(h), fit: 'fill' }),
         // Phones record HDR, which looks grey on ordinary screens. Drawing each
@@ -67,7 +68,7 @@ async function convertFast(file, from, to, size, report) {
           },
         }),
       },
-      audio: { codec: audioCodec, ...(!copySound && { quality: new mb.Quality({ bitrate: { best: 192_000, small: 128_000, tiny: 80_000 }[size] }) }), ...(size === 'tiny' && { forceTranscode: true }) },
+      audio: settings.mute ? { discard: true } : { codec: audioCodec, ...(!copySound && { quality: new mb.Quality({ bitrate: budget ? budget.audio * 1000 : { best: 192_000, small: 128_000, tiny: 80_000 }[size] }) }), ...(!copySound && { forceTranscode: true }) },
       showWarnings: false,
     });
     const lost = conversion.discardedTracks.filter((t) => t.reason !== 'discarded_by_user' && t.reason !== 'not_primary');
@@ -98,15 +99,17 @@ function videoArgs(to, level) {
   return ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-crf', level.vpx[0], '-b:v', level.vpx[1], '-pix_fmt', 'yuv420p', '-c:a', 'libvorbis', '-q:a', level.ogg];
 }
 
-function audioArgs(to, level) {
+function audioArgs(to, level, kbps) {
+  if (kbps) level = { ...level, mp3: ['-b:a', `${kbps}k`], rate: `${kbps}k` };
+  const opus = kbps ? `${Math.min(256, kbps)}k` : level === LEVEL.best ? '128k' : level === LEVEL.small ? '80k' : '48k';
   return {
     mp3: ['-c:a', 'libmp3lame', ...level.mp3, '-id3v2_version', '3'],
     wav: ['-c:a', 'pcm_s16le'],
     flac: ['-c:a', 'flac'],
-    ogg: ['-c:a', 'libvorbis', '-q:a', level.ogg],
+    ogg: ['-c:a', 'libvorbis', ...(kbps ? ['-b:a', `${Math.max(48, kbps)}k`] : ['-q:a', level.ogg])],
     m4a: ['-c:a', 'aac', '-b:a', level.rate, '-movflags', '+faststart'],
     aac: ['-c:a', 'aac', '-b:a', level.rate],
-    opus: ['-c:a', 'libopus', '-b:a', level === LEVEL.best ? '128k' : level === LEVEL.small ? '80k' : '48k', '-ar', '48000'],
+    opus: ['-c:a', 'libopus', '-b:a', opus, '-ar', '48000'],
     aiff: ['-c:a', 'pcm_s16be'],
   }[to];
 }
@@ -127,10 +130,49 @@ async function squeezeGif(bytes, lossy) {
   }
 }
 
-export async function convertMedia({ from, to, file, size = 'best', clip = null }, report) {
-  const done = (bytes) => [{ name: '', bytes }];
+// Shares out the allowed bytes over the length of a video. A small budget also
+// needs a smaller picture, or it would turn into blocks.
+function makePlan(limit, settings) {
+  return (seconds, width, height, rate) => {
+    if (!limit || !seconds) return null;
+    const total = (limit * 8 * 0.96) / seconds / 1000;
+    const audio = settings.mute ? 0 : Math.round(Math.min(128, Math.max(32, total * 0.12)));
+    const video = Math.round(total - audio - 4);
+    if (video < 40) throw new Error('This video is too long to fit under that size. Allow more MB, or remove the sound in the settings.');
+    const short = Math.min(width, height);
+    const heights = [1080, 720, 540, 480, 360, 240].filter((h) => h < short && h <= (Number(settings.height) || Infinity));
+    const top = Math.min(short, Number(settings.height) || Infinity);
+    const enough = (h) => (video * 1000) / (width * height * (h / short) ** 2 * rate) >= 0.03;
+    return { video, audio, height: [top, ...heights].find(enough) ?? 240 };
+  };
+}
+
+// With a limit: measure the result, and go lower when it is still too big.
+export async function convertMedia(job, report) {
+  const { settings = {}, from, to } = job;
+  const { limit } = settings;
+  if (!limit) return [{ name: '', bytes: await once(job, 0, {}, report) }];
+  let bytes;
+  if (['gif', 'webp'].includes(to)) {
+    for (const step of [{ size: 'small' }, { size: 'tiny' }, { size: 'tiny', width: 240 }, { size: 'tiny', width: 160 }]) {
+      bytes = await once({ ...job, size: step.size }, 0, step, report);
+      if (bytes.length <= limit) break;
+    }
+    return [{ name: '', bytes }];
+  }
+  for (let i = 0, aim = limit; i < 3; i++) {
+    bytes = await once(job, aim, {}, report);
+    if (bytes.length <= limit) break;
+    aim *= (limit / bytes.length) * 0.94;
+  }
+  return [{ name: '', bytes }];
+}
+
+async function once({ from, to, file, size = 'best', clip = null, settings = {} }, aim, step, report) {
+  const done = (bytes) => bytes;
   const level = LEVEL[size];
-  const fast = await convertFast(file, from, to, size, report);
+  const plan = makePlan(aim, settings);
+  const fast = await convertFast(file, from, to, size, settings, plan, report);
   if (fast) return done(fast);
 
   report('Getting ready…');
@@ -138,13 +180,16 @@ export async function convertMedia({ from, to, file, size = 'best', clip = null 
   const ext = FORMATS[from].ext[0];
   const out = `out.${to}`;
 
-  const audio = audioArgs(to, level);
-  if (audio) {
+  const isSound = Boolean(audioArgs(to, level));
+  if (isSound) {
     report('Converting…');
+    let kbps = Number(settings.rate) || 0;
+    if (aim) kbps = Math.round(Math.min(320, Math.max(24, (aim * 8 * 0.97) / ((await describe(file, ext)).seconds || 1) / 1000)));
+    const audio = audioArgs(to, level, kbps);
     const sound = { args: ['-map', '0:a:0', '-vn', ...audio], out };
     // Songs often carry their cover as a picture. Keep it where the format can.
     const cover = { args: ['-map', '0:a:0', '-map', '0:v:0', '-c:v', 'copy', '-disposition:v:0', 'attached_pic', ...audio], out };
-    const attempts = FORMATS[from].family === 'audio' && size !== 'tiny' && ['mp3', 'flac', 'm4a'].includes(to) ? [cover, sound] : [sound];
+    const attempts = FORMATS[from].family === 'audio' && size !== 'tiny' && !aim && ['mp3', 'flac', 'm4a'].includes(to) ? [cover, sound] : [sound];
     return done(await ffmpeg(file, ext, attempts, { onProgress: (p) => report(`Converting: ${percent(p)}`) }));
   }
 
@@ -157,13 +202,14 @@ export async function convertMedia({ from, to, file, size = 'best', clip = null 
   if (to === 'gif' || to === 'webp') {
     const before = clip ? ['-ss', String(clip.start), '-t', String(clip.length)] : [];
     const options = { limit: clip?.length, extra, onProgress: (p) => report(`Converting: ${percent(p)}`) };
-    const { fps, width, colours: count, lossy } = level.gif;
+    const { fps, colours: count, lossy } = level.gif;
+    const width = step.width ?? level.gif.width;
     // A GIF keeps its own speed. From a video, fewer pictures a second are enough.
     const pace = from === 'gif' ? 'null' : `fps=${fps}`;
     const still = size === 'best' || from === 'gif' ? 'null' : 'hqdn3d=3:2:6:6'; // calms the noise that makes files heavy
     const small = `scale='min(${width},iw)':-2:flags=lanczos`;
     if (to === 'webp') {
-      const args = ['-map', '0:v:0', '-vf', from === 'gif' ? `scale='min(${size === 'tiny' ? 480 : 1280},iw)':-1` : `${pace},${small},${colours}`, '-c:v', 'libwebp_anim', '-q:v', level.webp, '-loop', '0', '-an'];
+      const args = ['-map', '0:v:0', '-vf', from === 'gif' ? `scale='min(${step.width ?? (size === 'tiny' ? 480 : 1280)},iw)':-1` : `${pace},${small},${colours}`, '-c:v', 'libwebp_anim', '-q:v', level.webp, '-loop', '0', '-an'];
       return done(await ffmpeg(file, ext, [{ before, args, out }], options));
     }
     if (from === 'gif' && size !== 'tiny') return done(await squeezeGif(new Uint8Array(await file.arrayBuffer()), lossy));
@@ -173,19 +219,24 @@ export async function convertMedia({ from, to, file, size = 'best', clip = null 
     return done(await squeezeGif(gif, lossy));
   }
 
-  const settings = videoArgs(to, level);
-  if (settings.includes('ultrafast') && info.dots * info.seconds < SHORT) settings[settings.indexOf('ultrafast')] = 'veryfast';
-  if (from !== 'gif' && info.seconds && settings.includes('libx264')) {
+  const how = videoArgs(to, level);
+  const budget = plan(info.seconds, info.width, info.tall, info.rate);
+  if (how.includes('ultrafast') && info.dots * info.seconds < SHORT) how[how.indexOf('ultrafast')] = 'veryfast';
+  if (budget) {
+    // Aim for a number of bits instead of a quality.
+    for (const name of ['-crf', '-q:v', '-b:v', '-b:a', '-q:a']) if (how.includes(name)) how.splice(how.indexOf(name), 2);
+    how.push('-b:v', `${budget.video}k`, '-maxrate', `${Math.round(budget.video * 1.3)}k`, '-bufsize', `${budget.video * 2}k`, '-b:a', `${Math.max(48, budget.audio)}k`);
+  } else if (from !== 'gif' && info.seconds && how.includes('libx264')) {
     const share = SHARE[size] ?? (from === 'hevc' ? 2 : 1.5);
     const limit = Math.round(Math.max(size === 'best' ? 1000 : 150, ((file.size * 8) / info.seconds / 1000 - 100) * share));
-    settings.push('-maxrate', `${limit}k`, '-bufsize', `${limit * 2}k`);
+    how.push('-maxrate', `${limit}k`, '-bufsize', `${limit * 2}k`);
   }
   const slow = (p) => report(from === 'gif' || size !== 'best' ? `Converting: ${percent(p)}` : `Converting: ${percent(p)}. Your browser cannot use the fast way for this video, so it takes longer.`);
   slow(0);
   // 4K is far too slow without the graphics card, so make it 1080p.
-  const h = level.height;
+  const h = budget?.height ?? Math.min(level.height, Number(settings.height) || Infinity);
   const fit = info.height > h ? `scale='if(gt(iw,ih),-2,${h})':'if(gt(iw,ih),${h},-2)',` : '';
-  if (from === 'gif' && to === 'mp4') settings.splice(settings.indexOf('-preset') + 1, 3, 'medium', '-crf', String(Number(level.crf) + 4)); // short, so there is time for a smaller file
-  const args = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', `${fit}${colours},scale=trunc(iw/2)*2:trunc(ih/2)*2`, ...settings];
+  if (from === 'gif' && to === 'mp4' && !budget) how.splice(how.indexOf('-preset') + 1, 3, 'medium', '-crf', String(Number(level.crf) + 4)); // short, so there is time for a smaller file
+  const args = ['-map', '0:v:0', ...(settings.mute ? ['-an'] : ['-map', '0:a:0?']), '-vf', `${fit}${colours},scale=trunc(iw/2)*2:trunc(ih/2)*2`, ...how];
   return done(await ffmpeg(file, ext, [{ args, out }], { extra, onProgress: slow }));
 }

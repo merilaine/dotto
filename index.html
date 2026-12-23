@@ -83,6 +83,10 @@
         </div>
         <button class="cta big" id="main-action" type="button"></button>
       </div>
+      <div class="settings">
+        <button class="gear" id="settings-button" type="button" aria-expanded="false" aria-controls="settings"></button>
+        <div id="settings" hidden></div>
+      </div>
       <section class="drop" id="empty" aria-label="Add files">
         <div class="drop-inner">
           <div class="drop-text">
@@ -101,6 +105,29 @@
     </main>
 
     <input id="picker" type="file" multiple hidden />
+    <dialog id="touch" aria-labelledby="touch-name">
+      <div class="touch-line">
+        <h2 id="touch-name"></h2>
+        <div class="push">
+          <button type="button" class="outline" id="touch-cancel">Cancel</button>
+          <button type="button" class="dark" id="touch-done">Done</button>
+        </div>
+      </div>
+      <div class="touch-line">
+        <div class="sizes" id="touch-tools" role="group" aria-label="Tools"></div>
+        <div class="touch-size">
+          <label for="touch-size" id="touch-size-label"></label>
+          <input type="range" id="touch-size" min="1" max="100">
+        </div>
+        <div class="push">
+          <button type="button" class="outline" id="touch-undo">Undo</button>
+          <button type="button" class="outline round" id="touch-out" aria-label="Zoom out">−</button>
+          <button type="button" class="outline round" id="touch-in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <p id="touch-help" aria-live="polite"></p>
+      <div id="touch-view"><canvas id="touch-canvas"></canvas></div>
+    </dialog>
     <div id="overlay" hidden><span id="overlay-text"></span></div>
     <noscript>Dotto needs JavaScript to convert files on your device.</noscript>
   </body>
