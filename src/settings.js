@@ -22,6 +22,7 @@ export const SETTINGS = {
   ],
   smaller: [
     { id: 'limit', for: ['images', 'video', 'audio'], kind: 'number', label: 'Fit under, in MB', min: 0.05, max: 4000, off: '', placeholder: 'No limit', hint: 'For example 10 for chats or 25 for email.' },
+    { id: 'look', for: ['video'], kind: 'choice', label: 'Video quality', options: [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['lowest', 'Very low']], off: 'auto', hint: 'Lower means a smaller file. The size of the picture stays.', when: (s) => !s.limit },
     { id: 'format', for: ['images'], kind: 'choice', label: 'Save photos as', options: [['same', 'Same format'], ['jpg', 'JPG'], ['webp', 'WebP, smaller'], ['avif', 'AVIF, smallest']], off: 'same' },
     { id: 'side', for: ['images'], kind: 'choice', label: 'Longest side of photos', options: SIDES, off: '0' },
     { id: 'height', for: ['video'], kind: 'choice', label: 'Video size', options: HEIGHTS, off: '0' },

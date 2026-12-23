@@ -1,3 +1,4 @@
+import { timeLeft } from './time.js';
 import { FORMATS } from '../formats.js';
 
 const FAST_IN = ['hevc', 'mp4', 'mov', 'm4v', '3gp', 'webm', 'mkv', 'ts'];
@@ -5,11 +6,30 @@ const FAST_OUT = { mp4: ['avc', 'aac'], mov: ['avc', 'aac'], mkv: ['avc', 'aac']
 
 // A video that gets smaller should end up at this share of its old size, at most.
 const SHARE = { small: 0.6, tiny: 0.35 };
+// The video quality someone chose in "Make smaller". dots: bits for each dot
+// when the graphics card does the work. crf and vpx: the same for ffmpeg.
+const LOOK = {
+  high: { share: 0.8, dots: 0.1, crf: '23', vpx: ['14', '3500k'] },
+  medium: { share: 0.6, dots: 0.06, crf: '28', vpx: ['24', '1500k'] },
+  low: { share: 0.4, dots: 0.035, crf: '33', vpx: ['36', '700k'] },
+  lowest: { share: 0.25, dots: 0.018, crf: '38', vpx: ['48', '350k'] },
+};
 // Up to this many dots in all its frames, ffmpeg is quick enough and makes
 // smaller files than the graphics card: about 20 seconds of 720p.
 const SHORT = 600_000_000;
 
 const percent = (p) => `${Math.floor(p * 100)}%`;
+
+// Tells how far it is and, once that can be judged, how long it still takes.
+function progress(report, more = '') {
+  const start = performance.now();
+  return (p) => {
+    const gone = (performance.now() - start) / 1000;
+    const left = p > 0.02 && gone > 4 ? timeLeft((gone / p) * (1 - p)) : '';
+    report([`Converting: ${percent(p)}`, left, more].filter(Boolean).join('. '));
+  };
+}
+
 
 // The fast way: the browser's own video engine, which can use the graphics
 // card. Tracks that already fit are copied without losing quality.
@@ -33,13 +53,16 @@ async function convertFast(file, from, to, size, settings, plan, report) {
     // Do not use many more bits than the old file did, or it would grow for nothing.
     const old = (file.size * 8) / seconds;
     // HEVC needs about half the bits of the older formats.
-    const limit = Math.max(150_000, (old - 100_000) * (SHARE[size] ?? (from === 'hevc' ? 2 : 1.3)));
+    const look = LOOK[settings.look];
+    const limit = Math.max(150_000, (old - 100_000) * (look?.share ?? SHARE[size] ?? (from === 'hevc' ? 2 : 1.3)));
     const budget = plan(seconds, track.displayWidth, track.displayHeight, averagePacketRate);
     // The shorter side counts, so upright phone videos keep their shape.
     const [w, h] = [track.displayWidth, track.displayHeight];
-    const k = Math.min(1, (budget?.height ?? Math.min(size === 'best' ? Infinity : LEVEL[size].height, Number(settings.height) || Infinity)) / Math.min(w, h));
+    const k = Math.min(1, (budget?.height ?? Math.min(size === 'best' || look ? Infinity : LEVEL[size].height, Number(settings.height) || Infinity)) / Math.min(w, h));
     const even = (n) => Math.round((n * k) / 2) * 2;
-    const usual = even(w) * even(h) * averagePacketRate * { best: 0.14, small: 0.08, tiny: 0.05 }[size];
+    // Twice as many pictures a second look alike, so they do not need twice the bits.
+    const rate = size === 'best' ? averagePacketRate : Math.min(averagePacketRate, 30 + Math.max(0, averagePacketRate - 30) * 0.4);
+    const usual = even(w) * even(h) * rate * (look?.dots ?? { best: 0.14, small: 0.07, tiny: 0.05 }[size]);
     const target = new mb.BufferTarget();
     const Format = { mp4: mb.Mp4OutputFormat, mov: mb.MovOutputFormat, mkv: mb.MkvOutputFormat, webm: mb.WebMOutputFormat }[to];
     let canvas = null;
@@ -72,8 +95,11 @@ async function convertFast(file, from, to, size, settings, plan, report) {
       showWarnings: false,
     });
     const lost = conversion.discardedTracks.filter((t) => t.reason !== 'discarded_by_user' && t.reason !== 'not_primary');
-    if (!conversion.isValid || lost.some((t) => t.track.type === 'video' || t.track.type === 'audio')) return null;
-    conversion.onProgress = (p) => report(`Converting: ${percent(p)}`);
+    if (!conversion.isValid || lost.some((t) => t.track.type === 'video' || t.track.type === 'audio')) {
+      console.warn('The fast way cannot be used:', lost.map((t) => `${t.track.type}: ${t.reason}`).join(', '));
+      return null;
+    }
+    conversion.onProgress = progress(report);
     await conversion.execute();
     return new Uint8Array(target.buffer);
   } catch (e) {
@@ -86,13 +112,13 @@ async function convertFast(file, from, to, size, settings, plan, report) {
 
 // Quality for each file size. crf: lower is better. height: of the picture.
 const LEVEL = {
-  best: { crf: '22', height: 1080, mpeg4: '4', vpx: ['12', '4M'], mp3: ['-q:a', '2'], rate: '192k', ogg: '6', gif: { fps: 15, width: 640, colours: 256, lossy: 30 }, webp: '80' },
-  small: { crf: '28', height: 1080, mpeg4: '8', vpx: ['24', '1500k'], mp3: ['-b:a', '128k'], rate: '128k', ogg: '3', gif: { fps: 12, width: 480, colours: 128, lossy: 80 }, webp: '65' },
-  tiny: { crf: '31', height: 720, mpeg4: '14', vpx: ['34', '700k'], mp3: ['-b:a', '80k'], rate: '80k', ogg: '0', gif: { fps: 8, width: 320, colours: 64, lossy: 120 }, webp: '45' },
+  best: { name: 'best', crf: '22', height: 1080, mpeg4: '4', vpx: ['12', '4M'], mp3: ['-q:a', '2'], rate: '192k', ogg: '6', gif: { fps: 15, width: 640, colours: 256, lossy: 30 }, webp: '80' },
+  small: { name: 'small', crf: '28', height: 1080, mpeg4: '8', vpx: ['24', '1500k'], mp3: ['-b:a', '128k'], rate: '128k', ogg: '3', gif: { fps: 12, width: 480, colours: 128, lossy: 80 }, webp: '65' },
+  tiny: { name: 'tiny', crf: '31', height: 720, mpeg4: '14', vpx: ['34', '700k'], mp3: ['-b:a', '80k'], rate: '80k', ogg: '0', gif: { fps: 8, width: 320, colours: 64, lossy: 120 }, webp: '45' },
 };
 
 function videoArgs(to, level) {
-  const x264 = ['-c:v', 'libx264', '-preset', level === LEVEL.best ? 'ultrafast' : 'veryfast', '-crf', level.crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', level.rate];
+  const x264 = ['-c:v', 'libx264', '-preset', level.name === 'best' ? 'ultrafast' : 'veryfast', '-crf', level.crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', level.rate];
   if (to === 'mp4' || to === 'mov') return [...x264, '-movflags', '+faststart'];
   if (to === 'mkv') return x264;
   if (to === 'avi') return ['-c:v', 'mpeg4', '-q:v', level.mpeg4, '-pix_fmt', 'yuv420p', '-c:a', 'libmp3lame', '-b:a', level.rate];
@@ -101,7 +127,7 @@ function videoArgs(to, level) {
 
 function audioArgs(to, level, kbps) {
   if (kbps) level = { ...level, mp3: ['-b:a', `${kbps}k`], rate: `${kbps}k` };
-  const opus = kbps ? `${Math.min(256, kbps)}k` : level === LEVEL.best ? '128k' : level === LEVEL.small ? '80k' : '48k';
+  const opus = kbps ? `${Math.min(256, kbps)}k` : level.name === 'best' ? '128k' : level.name === 'small' ? '80k' : '48k';
   return {
     mp3: ['-c:a', 'libmp3lame', ...level.mp3, '-id3v2_version', '3'],
     wav: ['-c:a', 'pcm_s16le'],
@@ -170,7 +196,8 @@ export async function convertMedia(job, report) {
 
 async function once({ from, to, file, size = 'best', clip = null, settings = {} }, aim, step, report) {
   const done = (bytes) => bytes;
-  const level = LEVEL[size];
+  const look = LOOK[settings.look];
+  const level = { ...LEVEL[size], ...(look && { crf: look.crf, vpx: look.vpx }) };
   const plan = makePlan(aim, settings);
   const fast = await convertFast(file, from, to, size, settings, plan, report);
   if (fast) return done(fast);
@@ -190,7 +217,7 @@ async function once({ from, to, file, size = 'best', clip = null, settings = {} 
     // Songs often carry their cover as a picture. Keep it where the format can.
     const cover = { args: ['-map', '0:a:0', '-map', '0:v:0', '-c:v', 'copy', '-disposition:v:0', 'attached_pic', ...audio], out };
     const attempts = FORMATS[from].family === 'audio' && size !== 'tiny' && !aim && ['mp3', 'flac', 'm4a'].includes(to) ? [cover, sound] : [sound];
-    return done(await ffmpeg(file, ext, attempts, { onProgress: (p) => report(`Converting: ${percent(p)}`) }));
+    return done(await ffmpeg(file, ext, attempts, { onProgress: progress(report) }));
   }
 
   const info = await describe(file, ext);
@@ -201,7 +228,7 @@ async function once({ from, to, file, size = 'best', clip = null, settings = {} 
 
   if (to === 'gif' || to === 'webp') {
     const before = clip ? ['-ss', String(clip.start), '-t', String(clip.length)] : [];
-    const options = { limit: clip?.length, extra, onProgress: (p) => report(`Converting: ${percent(p)}`) };
+    const options = { limit: clip?.length, extra, onProgress: progress(report) };
     const { fps, colours: count, lossy } = level.gif;
     const width = step.width ?? level.gif.width;
     // A GIF keeps its own speed. From a video, fewer pictures a second are enough.
@@ -227,11 +254,13 @@ async function once({ from, to, file, size = 'best', clip = null, settings = {} 
     for (const name of ['-crf', '-q:v', '-b:v', '-b:a', '-q:a']) if (how.includes(name)) how.splice(how.indexOf(name), 2);
     how.push('-b:v', `${budget.video}k`, '-maxrate', `${Math.round(budget.video * 1.3)}k`, '-bufsize', `${budget.video * 2}k`, '-b:a', `${Math.max(48, budget.audio)}k`);
   } else if (from !== 'gif' && info.seconds && how.includes('libx264')) {
-    const share = SHARE[size] ?? (from === 'hevc' ? 2 : 1.5);
+    const share = look?.share ?? SHARE[size] ?? (from === 'hevc' ? 2 : 1.5);
     const limit = Math.round(Math.max(size === 'best' ? 1000 : 150, ((file.size * 8) / info.seconds / 1000 - 100) * share));
     how.push('-maxrate', `${limit}k`, '-bufsize', `${limit * 2}k`);
   }
-  const slow = (p) => report(from === 'gif' || size !== 'best' ? `Converting: ${percent(p)}` : `Converting: ${percent(p)}. Your browser cannot use the fast way for this video, so it takes longer.`);
+  // Short videos come here by choice, long ones only when the fast way failed.
+  const forced = from !== 'gif' && (size === 'best' || info.dots * info.seconds >= SHORT);
+  const slow = progress(report, forced && 'This browser needs longer for this video, but it is working');
   slow(0);
   // 4K is far too slow without the graphics card, so make it 1080p.
   const h = budget?.height ?? Math.min(level.height, Number(settings.height) || Infinity);

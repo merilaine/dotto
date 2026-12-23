@@ -258,7 +258,14 @@ footer { padding: 72px 0 40px; line-height: 2; }
   .tools article { padding: 14px 14px 24px; border-radius: 28px; }
   .tools .cta { width: calc(100% - 24px); }
 }
+.meter { height: 8px; margin-top: 16px; overflow: hidden; border-radius: 999px; background: var(--chip); }
+.meter span { display: block; height: 100%; border-radius: inherit; background: var(--warm); }
+.meter.waiting span { width: 30%; }
+
+@keyframes waiting { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 @media (prefers-reduced-motion: no-preference) {
+  .meter span { transition: width 0.4s; }
+  .meter.waiting span { animation: waiting 1.6s ease-in-out infinite; transition: none; }
   html { scroll-behavior: smooth; }
 }
 

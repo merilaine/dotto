@@ -70,7 +70,7 @@ Everything works without touching a setting. If you want more control, press **S
 |---|---|
 | **Convert** | Photo quality and size, video quality and size, sound quality, video without sound, commas or semicolons in CSV |
 | **Remove background** | See-through, white, black or your own colour, softer or sharper edges, cutting off the empty space |
-| **Make smaller** | A limit in MB that the file has to fit under, photo format and size, video size, video without sound |
+| **Make smaller** | A limit in MB that the file has to fit under, photo format and size, video quality and size, video without sound |
 
 Did the cutout miss something? **Touch up** lets you click a colour to remove it, erase what is left over and bring back what is missing.
 

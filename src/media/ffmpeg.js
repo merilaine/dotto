@@ -11,9 +11,11 @@ async function load() {
   if (core) return core;
   core = await createCore({ mainScriptUrlOrBlob: `x#${btoa(JSON.stringify({ wasmURL: new URL(wasmURL, import.meta.url).href }))}` });
   core.setLogger(({ message }) => {
+    // Progress comes as many lines like this. Keep them out of the log.
+    if (/^\w+= *\S*\s*$/.test(message)) return onLine(message);
     log.push(message);
     if (log.length > 400) log.splice(0, 200);
-    onLine(message);
+    return onLine(message);
   });
   core.FS.mkdir('/in');
   core.FS.mkdir('/out');
@@ -42,7 +44,7 @@ export async function ffmpeg(input, ext, attempts, { limit = Infinity, extra = {
       const path = `/out/${out}`;
       let code = 1;
       try {
-        code = core.exec('-hide_banner', '-stats_period', '0.5', ...before, '-i', `/in/${name}`, ...args, path);
+        code = core.exec('-hide_banner', '-nostats', '-progress', 'pipe:1', '-stats_period', '0.5', ...before, '-i', `/in/${name}`, ...args, path);
         core.reset();
       } catch (e) {
         // After a crash the program cannot be used again.

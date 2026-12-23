@@ -182,6 +182,9 @@ function settle(item) {
   item.size = !hasSizes(item.from, item.to) ? 'best' : item.to === 'gif' && item.size === 'best' ? 'small' : item.size;
 }
 
+// A video quality from the settings takes the place of Smaller and Smallest.
+const chosenLook = (name, item) => name === 'smaller' && item.family === 'video' && !settings.smaller.limit && settings.smaller.look !== 'auto';
+
 const megabytes = (n) => `${n} MB`;
 
 function forget(item) {
@@ -207,11 +210,15 @@ async function run(name, item) {
   const own = { ...settings[name] };
   let { size } = item;
   if (name === 'convert' && FORMATS[from].family === 'video' && FORMATS[to].family === 'video') size = own.video;
-  if (own.limit) own.limit = own.limit * 1_000_000;
+  if (own.limit) {
+    own.limit = own.limit * 1_000_000;
+    own.look = 'auto';
+  } else if (chosenLook(name, item)) size = 'small';
   const report = (text) => {
     item.progress = text;
     const line = document.querySelector(`#detail-${item.id}`);
     if (line) line.textContent = text;
+    moveMeter(item);
   };
   try {
     const clip = name === 'convert' && hasSizes(from, to) ? item.clip : null;
@@ -358,7 +365,7 @@ function noteOf(name, item) {
   if (name === 'background') return item.from === 'gif' ? 'Only the first frame of an animated GIF is used.' : '';
   if (item.from !== item.to) return `The new file is ${['mp3', 'mp4'].includes(item.to) ? 'an' : 'a'} ${label(item.to)}.`;
   if (item.from === 'gif') return 'For a much smaller file, convert the GIF to MP4 instead.';
-  if (item.size === 'tiny' && !settings.smaller.limit) return { images: 'Also limits the picture to 2048 pixels.', video: 'Also limits the video to 720p.' }[item.family] ?? '';
+  if (item.size === 'tiny' && !settings.smaller.limit && !chosenLook('smaller', item)) return { images: 'Also limits the picture to 2048 pixels.', video: 'Also limits the video to 720p.' }[item.family] ?? '';
   return '';
 }
 
@@ -388,6 +395,26 @@ async function redo(item, more) {
   await runAll('background');
 }
 
+// The bar under a file at work. Without a percentage it just keeps moving, so
+// that everyone can see that something is happening.
+function meter(item) {
+  const percent = /(\d+)%/.exec(item.progress)?.[1];
+  const bar = h('div', { class: 'meter', id: `meter-${item.id}`, 'aria-hidden': 'true' }, h('span'));
+  setMeter(bar, percent);
+  return bar;
+}
+
+function setMeter(bar, percent) {
+  const known = Number(percent) > 0;
+  bar.classList.toggle('waiting', !known);
+  bar.firstChild.style.width = known ? `${percent}%` : '';
+}
+
+function moveMeter(item) {
+  const bar = document.querySelector(`#meter-${item.id}`);
+  if (bar) setMeter(bar, /(\d+)%/.exec(item.progress)?.[1]);
+}
+
 function row(name, item) {
   const { file, status } = item;
   const ok = status !== 'unsupported';
@@ -415,9 +442,10 @@ function row(name, item) {
       h('div', { class: 'who' }, art(item.family),
         h('div', { class: 'names' }, h('div', { class: 'name' }, file.name), h('div', { class: 'mono small', id: `detail-${item.id}` }, detailOf(name, item)))),
       ok && name === 'convert' && formatButton(item),
-      ok && name === 'smaller' && !settings.smaller.limit && segments(item, SIZES.slice(1), item.size, pickSize),
+      ok && name === 'smaller' && !settings.smaller.limit && !chosenLook(name, item) && segments(item, SIZES.slice(1), item.size, pickSize),
       action),
     ok && name === 'convert' && hasSizes(item.from, item.to) && h('div', { class: 'options' }, segments(item, SIZES, item.size, pickSize), clipChoice(item)),
+    status === 'working' && meter(item),
     item.error && h('p', { class: 'problem' }, item.error),
     status === 'done' && name === 'background' && h('div', { class: 'options' },
       segments(item, [['object', 'Photo'], ['logo', 'Logo or text']], item.logo ? 'logo' : 'object', (v) => redo(item, { logo: v === 'logo', changes: [] }), 'What to keep'),
