@@ -5,6 +5,7 @@ import { FORMATS } from './formats.js';
 const workers = { media: null, other: null };
 const waiting = { media: new Map(), other: new Map() };
 let nextId = 1;
+const turn = { media: Promise.resolve(), other: Promise.resolve() }; // one file at a time in each worker
 
 function getWorker(kind) {
   if (workers[kind]) return workers[kind];
@@ -99,13 +100,24 @@ export async function convert(file, from, to, { cut = false, size = 'best', clip
     }
     transfer.push(job.bytes.buffer);
   }
-  const files = await new Promise((resolve, reject) => {
+  const before = turn[kind];
+  let next;
+  turn[kind] = new Promise((resolve) => (next = resolve));
+  await before;
+  let files;
+  const quit = () => stop(kind, signal.reason);
+  try {
     signal?.throwIfAborted();
-    signal?.addEventListener('abort', () => stop(kind, signal.reason), { once: true });
-    const worker = getWorker(kind);
-    waiting[kind].set(job.id, { resolve, reject, report });
-    worker.postMessage(job, transfer);
-  });
+    files = await new Promise((resolve, reject) => {
+      signal?.addEventListener('abort', quit, { once: true });
+      const worker = getWorker(kind);
+      waiting[kind].set(job.id, { resolve, reject, report });
+      worker.postMessage(job, transfer);
+    });
+  } finally {
+    signal?.removeEventListener('abort', quit);
+    next();
+  }
   if (kind === 'media' && file.size > 50_000_000) stop(kind);
   const { mime, ext } = FORMATS[to];
   const base = (file.name.replace(/\.[^.]+$/, '') || 'file') + (cut ? ' - no background' : '');
@@ -114,7 +126,7 @@ export async function convert(file, from, to, { cut = false, size = 'best', clip
     blob: new Blob([f.bytes], { type: mime }),
   }));
   // Some files are already as small as they get. Then the original is the best one.
-  if (from === to && !cut && !clip && out[0].blob.size >= file.size) return { name: file.name, blob: file, same: true };
+  if (size !== 'best' && !cut && !clip && out[0].blob.size >= file.size) return { name: file.name, blob: file, same: true };
   if (out.length === 1) return { ...out[0], preview: files[0].preview };
   return { name: `${base}.zip`, blob: await zip(out) };
 }

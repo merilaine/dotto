@@ -9,8 +9,8 @@
 
 ### Drop a file. Get the format you need.
 
-A free converter for photos, video, music and spreadsheets.<br>
-It runs in your browser, and your files never leave your device.
+Convert files, remove backgrounds and make files smaller.<br>
+Free, in your browser, and your files never leave your device.
 
 [![Website](https://github.com/merilaine/dotto/actions/workflows/deploy.yml/badge.svg)](https://github.com/merilaine/dotto/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff8a70)](LICENSE)
@@ -26,43 +26,24 @@ It runs in your browser, and your files never leave your device.
 
 </div>
 
-## What it does
+## Three tools, one job each
 
 <table>
   <tr>
-    <td width="50%" valign="top">
-      <img src="public/images.webp" alt="" width="72"><br>
-      <b>Opens photos from any phone or camera</b><br>
-      HEIC from iPhones, RAW from Canon, Nikon, Sony and others, and 22 more picture formats.
+    <td width="33%" valign="top">
+      <a href="https://merilaine.github.io/dotto/#convert"><img src="docs/tool-convert.webp" alt="" width="100%"></a><br><br>
+      <b><a href="https://merilaine.github.io/dotto/#convert">Convert</a></b><br>
+      Drop any files. Dotto recognises them and suggests the best format, and you can choose another.
     </td>
-    <td width="50%" valign="top">
-      <img src="public/video.webp" alt="" width="72"><br>
-      <b>Makes phone videos play everywhere</b><br>
-      Turns HEVC into ordinary MP4 and fixes the grey colours of HDR. Also makes GIFs from a part of a video.
+    <td width="33%" valign="top">
+      <a href="https://merilaine.github.io/dotto/#background"><img src="public/cutout.webp" alt="" width="100%"></a><br><br>
+      <b><a href="https://merilaine.github.io/dotto/#background">Remove background</a></b><br>
+      Drop a photo and the person or object is cut out right away. Save it as a see-through PNG or a JPG on white.
     </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <img src="public/audio.webp" alt="" width="72"><br>
-      <b>Converts music and saves the sound of a video</b><br>
-      MP3, WAV, FLAC, M4A and 8 more. Song titles and covers stay where the format allows it.
-    </td>
-    <td valign="top">
-      <img src="public/data.webp" alt="" width="72"><br>
-      <b>Moves tables between programs</b><br>
-      Excel, LibreOffice, CSV, JSON, XML and YAML, in any direction.
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <img src="public/cutout.webp" alt="" width="240"><br>
-      <b>Removes the background</b><br>
-      Finds the person or object in a photo and cuts it out.
-    </td>
-    <td valign="top">
-      <img src="public/smaller.webp" alt="" width="240"><br>
-      <b>Makes files smaller</b><br>
-      Photos, GIFs, videos and music. You choose between smaller and smallest.
+    <td width="33%" valign="top">
+      <a href="https://merilaine.github.io/dotto/#smaller"><img src="public/smaller.webp" alt="" width="100%"></a><br><br>
+      <b><a href="https://merilaine.github.io/dotto/#smaller">Make smaller</a></b><br>
+      Drop photos, GIFs, videos or music and see how much space you save. Too big still? Choose "Smallest".
     </td>
   </tr>
 </table>
@@ -70,8 +51,16 @@ It runs in your browser, and your files never leave your device.
 ## See it work
 
 <div align="center">
-  <img src="docs/demo.gif" alt="Three files are added, their formats are chosen, and all are converted at once" width="820">
+  <img src="docs/demo.gif" alt="Files are converted, a background is removed and photos are made smaller" width="820">
 </div>
+
+## What it is good for
+
+- **Phone videos that will not open.** Phones record HEVC (H.265). Dotto turns it into ordinary MP4 and fixes the grey colours of HDR.
+- **HEIC photos from an iPhone**, and RAW photos from Canon, Nikon, Sony and other cameras, as JPG.
+- **A GIF from a part of a video.** Choose where it starts and how long it is.
+- **The sound of a video as MP3.** Song titles and covers stay where the format allows it.
+- **Tables** between Excel, LibreOffice, CSV, JSON, XML and YAML, in any direction.
 
 ## All formats
 
@@ -98,6 +87,8 @@ Yes. There is no server that could receive your files. The page also tells the b
 - Video and sound need a one-time download of about 13 MB, and removing backgrounds about 50 MB.
 - GIF files are heavy by nature. The same clip as animated WebP is about three times smaller, and as MP4 many times smaller.
 - "Smallest" also limits photos to 2048 pixels and videos to 720p.
+- If a file cannot get smaller, Dotto says so and leaves it as it was.
+- Changing only the container, such as MP4 to MOV, copies the video without losing quality.
 
 </details>
 

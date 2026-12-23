@@ -93,24 +93,12 @@ export const FAMILIES = [
   { id: 'documents', label: 'Documents', ready: false, planned: ['PDF', 'DOCX', 'TXT', 'MD', 'HTML', 'RTF', 'ODT', 'EPUB', 'TEX', 'RST'] },
 ];
 
-// How small the new file should be. Only for formats that can trade a little
-// quality for size.
-export const SIZES = [['best', 'Best quality'], ['small', 'Smaller'], ['tiny', 'Smallest']];
-const SQUEEZE = {
-  images: ['jpg', 'png', 'webp', 'avif', 'jxl', 'gif'],
-  video: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'gif', 'webp', 'mp3', 'm4a'],
-  audio: ['mp3', 'm4a', 'ogg', 'aac', 'opus'],
-  data: [],
-};
-
 // Moving pictures: from these a GIF or WebP is a short animation.
 export const isAnimation = (from, to) => ['gif', 'webp'].includes(to) && (FORMATS[from].family === 'video' || from === 'gif');
 
-export function canSqueeze(from, to, cut = false) {
-  if (cut) return ['png', 'webp', 'avif', 'jpg'].includes(to);
-  if (from === 'gif') return ['gif', 'webp', 'mp4', 'webm', 'jpg', 'avif', 'jxl'].includes(to);
-  return SQUEEZE[FORMATS[from].family].includes(to) && !(FORMATS[from].family === 'images' && to === 'gif');
-}
+// GIFs are heavy, so here the size can be chosen while converting.
+export const SIZES = [['best', 'Best quality'], ['small', 'Smaller'], ['tiny', 'Smallest']];
+export const hasSizes = (from, to) => FORMATS[from].family === 'video' && isAnimation(from, to);
 
 const BEST = {
   images: ['jpg', 'png', 'webp', 'pdf'],
@@ -126,34 +114,38 @@ const FROM_GIF = ['mp4', 'webm'];
 const WHY = {
   video: { mp4: 'Plays almost everywhere', mp3: 'Only the sound', gif: 'Short animation, no sound', webm: 'Small, good for websites' },
   audio: { mp3: 'Plays almost everywhere', wav: 'Best for editing', m4a: 'Small, good on Apple', flac: 'Keeps full quality' },
-  cut: { png: 'See-through background', webp: 'See-through, smaller file', jpg: 'White background' },
 };
 
-export function why(from, to, cut = false) {
-  if (from === to && !cut) return 'Same format, smaller file';
+export function why(from, to) {
   if (from === 'gif' && to === 'mp4') return 'Many times smaller than a GIF';
   if (from === 'gif' && to === 'webp') return 'Still moves, smaller file';
-  return (cut ? WHY.cut : (WHY[FORMATS[from].family] ?? {}))[to] ?? FORMATS[to].why ?? '';
+  return (WHY[FORMATS[from].family] ?? {})[to] ?? FORMATS[to].why ?? '';
 }
 
 export const readable = Object.keys(FORMATS).filter((id) => FORMATS[id].read);
 
-// Formats that can hold a picture without its background.
-const SEE_THROUGH = ['png', 'webp', 'avif', 'jxl', 'tiff', 'gif', 'ico', 'tga', 'qoi', 'pdf', 'jpg'];
-
-export function targetsFor(from, cut = false, squeeze = false) {
-  if (cut) {
-    const best = ['png', 'webp', 'jpg'];
-    return { all: SEE_THROUGH, best, more: SEE_THROUGH.filter((id) => !best.includes(id)) };
-  }
+export function targetsFor(from) {
   const family = FORMATS[from].family;
   const fits = (id) => FORMATS[id].family === family || ALSO[family].includes(id) || (from === 'gif' && FROM_GIF.includes(id));
-  const all = Object.keys(FORMATS).filter((id) => FORMATS[id].write && fits(id) && (id !== from || canSqueeze(from, id)))
+  const all = Object.keys(FORMATS)
+    .filter((id) => id !== from && FORMATS[id].write && fits(id))
     .sort((a, b) => (FORMATS[b].family === family) - (FORMATS[a].family === family));
-  const order = from === 'gif' ? ['mp4', 'webp', 'png'] : BEST[family].filter((id) => id !== from);
-  // To make a file smaller, its own format comes first.
-  const best = [...new Set([...(squeeze && all.includes(from) ? [from] : from === 'hevc' ? ['mp4'] : []), ...order])].filter((id) => all.includes(id)).slice(0, 3);
+  const order = from === 'gif' ? ['mp4', 'webp', 'png'] : BEST[family];
+  const best = order.filter((id) => all.includes(id)).slice(0, 3);
   return { all, best, more: all.filter((id) => !best.includes(id)) };
+}
+
+// The format a file is saved in to make it smaller: its own where that works.
+const SMALLER = {
+  images: { keep: ['jpg', 'png', 'webp', 'avif', 'jxl', 'gif'], other: 'jpg' },
+  video: { keep: ['mp4', 'mov', 'webm', 'mkv'], other: 'mp4' },
+  audio: { keep: ['mp3', 'm4a', 'ogg', 'aac', 'opus'], other: 'mp3' },
+};
+
+export function smallerFormat(from) {
+  const rule = SMALLER[FORMATS[from].family];
+  if (!rule || from === 'svg') return null;
+  return rule.keep.includes(from) ? from : rule.other;
 }
 
 export function formatFromName(name) {
@@ -167,12 +159,10 @@ export function plannedFamily(name) {
 }
 
 // Things a person should know before converting.
-export function noteFor(from, to, cut = false) {
-  if (cut) return ['jpg', 'pdf'].includes(to) ? 'The new background is white.' : '';
+export function noteFor(from, to) {
   if (FORMATS[from].family === 'video') {
     if (to === 'gif') return 'GIF files are always heavy. The same clip as WebP is about 3 times smaller, and as MP4 many times smaller.';
     if (to === 'webp') return 'A moving picture without sound. Browsers and many chat apps show it.';
-    if (to === from) return 'The video is saved again with less detail.';
     if (FORMATS[to].family === 'audio') return 'Only the sound is saved.';
     if (from === 'hevc') return 'This is an HEVC (H.265) video, the kind most phones record. The new file uses H.264, which plays almost everywhere.';
     return '';

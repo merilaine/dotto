@@ -3,6 +3,12 @@ import { FORMATS } from '../formats.js';
 const FAST_IN = ['hevc', 'mp4', 'mov', 'm4v', '3gp', 'webm', 'mkv', 'ts'];
 const FAST_OUT = { mp4: ['avc', 'aac'], mov: ['avc', 'aac'], mkv: ['avc', 'aac'], webm: ['vp9', 'opus'] };
 
+// A video that gets smaller should end up at this share of its old size, at most.
+const SHARE = { small: 0.6, tiny: 0.35 };
+// Up to this many dots in all its frames, ffmpeg is quick enough and makes
+// smaller files than the graphics card: about 20 seconds of 720p.
+const SHORT = 600_000_000;
+
 const percent = (p) => `${Math.floor(p * 100)}%`;
 
 // The fast way: the browser's own video engine, which can use the graphics
@@ -21,21 +27,32 @@ async function convertFast(file, from, to, size, report) {
     const track = await input.getPrimaryVideoTrack();
     if (!track) return null;
     const hdr = await track.hasHighDynamicRange();
-    const quality = { best: mb.QUALITY_HIGH, small: mb.QUALITY_MEDIUM, tiny: mb.QUALITY_LOW }[size];
+    const seconds = await input.computeDuration();
+    const { averagePacketRate } = await track.computePacketStats(100);
+    if (size !== 'best' && track.displayWidth * track.displayHeight * averagePacketRate * seconds < SHORT) return null;
+    // Do not use many more bits than the old file did, or it would grow for nothing.
+    const old = (file.size * 8) / seconds;
+    // HEVC needs about half the bits of the older formats.
+    const limit = Math.max(150_000, (old - 100_000) * (SHARE[size] ?? (from === 'hevc' ? 2 : 1.3)));
     // The shorter side counts, so upright phone videos keep their shape.
     const [w, h] = [track.displayWidth, track.displayHeight];
     const k = size === 'best' ? 1 : Math.min(1, LEVEL[size].height / Math.min(w, h));
     const even = (n) => Math.round((n * k) / 2) * 2;
+    const usual = even(w) * even(h) * averagePacketRate * { best: 0.14, small: 0.08, tiny: 0.05 }[size];
     const target = new mb.BufferTarget();
     const Format = { mp4: mb.Mp4OutputFormat, mov: mb.MovOutputFormat, mkv: mb.MkvOutputFormat, webm: mb.WebMOutputFormat }[to];
     let canvas = null;
+    const sound = await input.getPrimaryAudioTrack();
+    // Asking for a quality means encoding again, so leave it out where a copy will do.
+    const copyVideo = size === 'best' && !hdr && (await track.getCodec()) === videoCodec;
+    const copySound = size !== 'tiny' && sound && (await sound.getCodec()) === audioCodec;
     const conversion = await mb.Conversion.init({
       input,
       output: new mb.Output({ format: new Format(), target }),
       tracks: 'primary',
       video: {
         codec: videoCodec,
-        quality,
+        ...(!copyVideo && { quality: new mb.Quality({ bitrate: Math.round(Math.min(limit, usual)) }) }),
         ...(size !== 'best' && { forceTranscode: true }),
         ...(k < 1 && { width: even(w), height: even(h), fit: 'fill' }),
         // Phones record HDR, which looks grey on ordinary screens. Drawing each
@@ -50,7 +67,7 @@ async function convertFast(file, from, to, size, report) {
           },
         }),
       },
-      audio: { codec: audioCodec, quality, ...(size === 'tiny' && { forceTranscode: true }) },
+      audio: { codec: audioCodec, ...(!copySound && { quality: new mb.Quality({ bitrate: { best: 192_000, small: 128_000, tiny: 80_000 }[size] }) }), ...(size === 'tiny' && { forceTranscode: true }) },
       showWarnings: false,
     });
     const lost = conversion.discardedTracks.filter((t) => t.reason !== 'discarded_by_user' && t.reason !== 'not_primary');
@@ -74,7 +91,7 @@ const LEVEL = {
 };
 
 function videoArgs(to, level) {
-  const x264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', level.crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', level.rate];
+  const x264 = ['-c:v', 'libx264', '-preset', level === LEVEL.best ? 'ultrafast' : 'veryfast', '-crf', level.crf, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', level.rate];
   if (to === 'mp4' || to === 'mov') return [...x264, '-movflags', '+faststart'];
   if (to === 'mkv') return x264;
   if (to === 'avi') return ['-c:v', 'mpeg4', '-q:v', level.mpeg4, '-pix_fmt', 'yuv420p', '-c:a', 'libmp3lame', '-b:a', level.rate];
@@ -156,13 +173,19 @@ export async function convertMedia({ from, to, file, size = 'best', clip = null 
     return done(await squeezeGif(gif, lossy));
   }
 
-  const slow = (p) => report(from === 'gif' ? `Converting: ${percent(p)}` : `Converting: ${percent(p)}. Your browser cannot use the fast way for this video, so it takes longer.`);
+  const settings = videoArgs(to, level);
+  if (settings.includes('ultrafast') && info.dots * info.seconds < SHORT) settings[settings.indexOf('ultrafast')] = 'veryfast';
+  if (from !== 'gif' && info.seconds && settings.includes('libx264')) {
+    const share = SHARE[size] ?? (from === 'hevc' ? 2 : 1.5);
+    const limit = Math.round(Math.max(size === 'best' ? 1000 : 150, ((file.size * 8) / info.seconds / 1000 - 100) * share));
+    settings.push('-maxrate', `${limit}k`, '-bufsize', `${limit * 2}k`);
+  }
+  const slow = (p) => report(from === 'gif' || size !== 'best' ? `Converting: ${percent(p)}` : `Converting: ${percent(p)}. Your browser cannot use the fast way for this video, so it takes longer.`);
   slow(0);
   // 4K is far too slow without the graphics card, so make it 1080p.
   const h = level.height;
   const fit = info.height > h ? `scale='if(gt(iw,ih),-2,${h})':'if(gt(iw,ih),${h},-2)',` : '';
-  const settings = videoArgs(to, level);
-  if (from === 'gif' && to === 'mp4') settings.splice(settings.indexOf('ultrafast'), 3, 'medium', '-crf', String(Number(level.crf) + 4)); // short, so there is time for a smaller file
+  if (from === 'gif' && to === 'mp4') settings.splice(settings.indexOf('-preset') + 1, 3, 'medium', '-crf', String(Number(level.crf) + 4)); // short, so there is time for a smaller file
   const args = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', `${fit}${colours},scale=trunc(iw/2)*2:trunc(ih/2)*2`, ...settings];
   return done(await ffmpeg(file, ext, [{ args, out }], { extra, onProgress: slow }));
 }
