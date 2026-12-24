@@ -233,21 +233,34 @@ const writers = {
     return simple.packIco(images);
   },
   pdf: async (img, how = BEST) => {
-    const { PDFDocument } = await import('pdf-lib');
-    const doc = await PDFDocument.create();
     const alpha = hasAlpha(img);
-    const bytes = alpha ? await writers.png(img) : await writers.jpg(img, how);
-    const picture = alpha ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-    // Fit the picture on an A4 page, turned to match it.
-    const [short, long] = [595.28, 841.89];
-    const page = img.width > img.height ? [long, short] : [short, long];
-    const margin = 28;
-    const k = Math.min((page[0] - margin * 2) / img.width, (page[1] - margin * 2) / img.height, 1);
-    const [w, h] = [img.width * k, img.height * k];
-    doc.addPage(page).drawImage(picture, { x: (page[0] - w) / 2, y: (page[1] - h) / 2, width: w, height: h });
-    return doc.save();
+    return onPage(alpha ? await writers.png(img) : await writers.jpg(img, how), alpha, img.width, img.height, how.paper);
   },
 };
+
+const PAPER = { a4: [595.28, 841.89], letter: [612, 792] };
+
+// A PDF with one page that shows a JPG or PNG. The page is turned to match it.
+// paper "photo": the page is as large as A4 but shaped like the picture.
+async function onPage(bytes, png, width, height, paper = 'a4') {
+  const { PDFDocument } = await import('pdf-lib');
+  const doc = await PDFDocument.create();
+  const picture = png ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  let page;
+  let margin = 28;
+  if (paper === 'photo') {
+    const k = PAPER.a4[1] / Math.max(width, height);
+    page = [width * k, height * k];
+    margin = 0;
+  } else {
+    const [short, long] = PAPER[paper];
+    page = width > height ? [long, short] : [short, long];
+  }
+  const k = Math.min((page[0] - margin * 2) / width, (page[1] - margin * 2) / height, margin ? 1 : Infinity);
+  const [w, h] = [width * k, height * k];
+  doc.addPage(page).drawImage(picture, { x: (page[0] - w) / 2, y: (page[1] - h) / 2, width: w, height: h });
+  return doc.save();
+}
 
 // Tries lower quality first and a smaller picture after that, until it fits.
 async function fitUnder(image, to, limit, report) {
@@ -268,6 +281,11 @@ async function fitUnder(image, to, limit, report) {
 }
 
 export async function convertImage({ from, to, bytes, bitmap, cut, mask, logo, changes, touch, base, size = 'best', settings = {} }, report) {
+  // A photo can go into a PDF exactly as it is, unless it is stored turned.
+  if (to === 'pdf' && settings.original && from === 'jpg') {
+    const jpg = simple.jpegSize(bytes);
+    if (jpg) return [{ name: '', bytes: await onPage(bytes, false, jpg.width, jpg.height, settings.paper) }];
+  }
   let image = bitmap ? pixels(bitmap) : FORMATS[from].raw ? await readRaw(bytes) : await (readers[from] ?? readRare)(bytes, from);
   let picture;
   if (cut) {
@@ -281,6 +299,6 @@ export async function convertImage({ from, to, bytes, bitmap, cut, mask, logo, c
   }
   const level = LEVEL[size];
   if (to !== 'ico') image = shrink(image, Math.min(level?.side ?? Infinity, Number(settings.side) || Infinity));
-  const done = settings.limit ? await fitUnder(image, to, settings.limit, report) : await writers[to](image, level?.how ?? howTo(settings.quality ? settings.quality + 2 : 92));
+  const done = settings.limit ? await fitUnder(image, to, settings.limit, report) : await writers[to](image, { ...(level?.how ?? howTo(settings.quality ? settings.quality + 2 : 92)), paper: settings.paper });
   return [{ name: '', bytes: done, preview: picture, mask }];
 }

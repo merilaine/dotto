@@ -2,35 +2,18 @@ import '@fontsource-variable/inter-tight';
 import '@fontsource-variable/roboto-mono';
 import { FAMILIES, FORMATS, SIZES, hasSizes, noteFor, plannedFamily, readable, smallerFormat, targetsFor, why } from './formats.js';
 import { detect } from './detect.js';
-import { convert, zip } from './convert.js';
+import { fromDrop, fromPicker, inOrder } from './folders.js';
+import { LANES, convert, rest, zip } from './convert.js';
+import { timeLeft } from './media/time.js';
+import * as pdf from './pdf/tool.js';
 import { SETTINGS, changed, loadSettings, normal, saveSettings } from './settings.js';
+import { $, art, h, icon, plural, save, weight } from './ui.js';
 
-const $ = (s) => document.querySelector(s);
-
-// h('button', { class: 'x', onclick }, 'text', child): text is always escaped.
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false && c !== ''));
-  return el;
-}
-
-function icon(path) {
-  const t = document.createElement('template');
-  t.innerHTML = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
-  return t.content.firstChild;
-}
 const arrow = () => icon('M3 9h12M10 4l5 5-5 5');
 const chevron = () => icon('M4 7l5 5 5-5');
-const art = (family) => h('img', { src: `./${family}.webp`, alt: '', width: 400, height: 400, class: 'art' });
 const label = (id) => FORMATS[id].label;
-const plural = (n, word = 'file') => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/* ---------- The three tools ---------- */
+/* ---------- The tools ---------- */
 
 // Each tool has its own page and its own list of files.
 // auto: starts at once, because there is nothing to choose first.
@@ -38,7 +21,7 @@ const TOOLS = {
   convert: {
     title: 'Convert files',
     intro: 'Photos, videos, music and spreadsheets.',
-    empty: 'Dotto recognises the file and suggests the best format for it.',
+    empty: 'One file or hundreds of photos at once. Dotto recognises each one and suggests the best format.',
     choose: 'Choose files',
     art: './hero.webp',
     drop: 'Drop to convert',
@@ -47,7 +30,7 @@ const TOOLS = {
   background: {
     title: 'Remove the background',
     intro: 'Works best when the person or object is easy to see.',
-    empty: 'Dotto finds the person or object in a photo and cuts it out. It starts right away.',
+    empty: 'Dotto finds the person or object in each photo and cuts it out. It starts right away.',
     choose: 'Choose photos',
     art: './cutout.webp',
     drop: 'Drop to remove the background',
@@ -57,15 +40,28 @@ const TOOLS = {
   smaller: {
     title: 'Make files smaller',
     intro: 'Photos, GIFs, videos and music.',
-    empty: 'Dotto saves the file again so that it weighs less and still looks good. It starts right away.',
+    empty: 'Dotto saves your files again so that they weigh less and still look good. It starts right away.',
     choose: 'Choose files',
     art: './smaller.webp',
     drop: 'Drop to make smaller',
     families: ['images', 'video', 'audio'],
     auto: true,
   },
+  // This one works with pages instead of files, see src/pdf/tool.js.
+  pdf: {
+    title: 'Put PDFs together',
+    intro: 'Merge files, and move, turn or delete pages.',
+    empty: 'Drop two or more PDFs to get one, or just one to change its pages. Photos can become pages too, as many as you like.',
+    choose: 'Choose PDFs or photos',
+    art: './pdf.webp',
+    drop: 'Drop to add pages',
+    families: ['images'],
+    pages: pdf,
+    get items() { return pdf.items(); },
+    get busy() { return pdf.busy(); },
+  },
 };
-for (const tool of Object.values(TOOLS)) Object.assign(tool, { items: [], openId: 0, busy: false, stopper: null });
+for (const tool of Object.values(TOOLS)) if (!tool.pages) Object.assign(tool, { items: [], openId: 0, busy: false, stopper: null });
 
 const settings = loadSettings();
 let settingsOpen = false;
@@ -77,18 +73,30 @@ let wanted = null; // chosen on the home page, e.g. "HEIC to JPG"
 /* ---------- Adding files ---------- */
 
 const picker = $('#picker');
+const folderPicker = $('#folder-picker');
 let pickFor = 'convert';
 
 function pick(name, choice = null) {
   pickFor = name;
   wanted = choice;
   const ids = choice ? [choice.from] : name === 'convert' ? [] : readable.filter((id) => TOOLS[name].families.includes(FORMATS[id].family));
+  if (name === 'pdf') ids.unshift('pdf');
   picker.accept = ids.flatMap((id) => (FORMATS[id].accept ?? FORMATS[id].ext).map((e) => `.${e}`)).join(',');
   picker.value = '';
   picker.click();
 }
 
-picker.addEventListener('change', () => addFiles(pickFor, [...picker.files]));
+function pickFolder(name) {
+  pickFor = name;
+  folderPicker.value = '';
+  folderPicker.click();
+}
+
+picker.addEventListener('change', () => addFiles(pickFor, fromPicker(picker.files)));
+folderPicker.addEventListener('change', () => {
+  wanted = null;
+  addFiles(pickFor, fromPicker(folderPicker.files), true);
+});
 
 // In "Make smaller" photos can be saved in another format, chosen in the settings.
 function shrinkTo(from) {
@@ -98,45 +106,60 @@ function shrinkTo(from) {
 
 function refusal(name, file, from) {
   if (!from) {
-    const planned = plannedFamily(file.name)?.label;
-    return planned ? `${planned} are not supported yet. They are planned.` : 'Dotto does not know this kind of file yet.';
+    return plannedFamily(file.name) ? 'Dotto cannot open this kind of document yet, but it is planned.' : 'Dotto does not know this kind of file yet.';
   }
   if (name === 'background' && FORMATS[from].family !== 'images') return 'Only photos and pictures can be used here.';
   if (name === 'smaller' && !smallerFormat(from)) return `${label(from)} files cannot be made smaller here.`;
   return '';
 }
 
-async function addFiles(name, files) {
-  if (!files.length) return;
+function newItem(name, { file, folder, from }, choice) {
+  const item = { id: nextId++, file, folder, from, to: null, size: 'best', status: 'ready' };
+  item.error = refusal(name, file, from);
+  if (item.error) {
+    item.status = 'unsupported';
+    item.family = from ? FORMATS[from].family : (plannedFamily(file.name)?.id ?? 'documents');
+    return item;
+  }
+  item.family = FORMATS[from].family;
+  if (name === 'background') item.to = 'png';
+  else if (name === 'smaller') {
+    item.to = shrinkTo(from);
+    item.size = 'small';
+  } else {
+    const { all, best } = targetsFor(from);
+    item.to = choice && all.includes(choice.to) ? choice.to : best[0];
+    if (choice?.to === from) item.hint = `This file is already in ${label(from)} format, so there is no need to convert it.`;
+    item.clip = { start: 0, length: 6 };
+    settle(item);
+  }
+  return item;
+}
+
+// found: [{ file, folder }]. In a folder there is often something else as well.
+// That is left out with a short note, instead of an error for every file.
+async function addFiles(name, found, asked = false) {
   const tool = TOOLS[name];
   const choice = wanted;
   wanted = null;
-  const added = await Promise.all(
-    files.map(async (file) => {
-      const from = await detect(file).catch(() => null);
-      const item = { id: nextId++, file, from, to: null, size: 'best', status: 'ready' };
-      item.error = refusal(name, file, from);
-      if (item.error) {
-        item.status = 'unsupported';
-        item.family = from ? FORMATS[from].family : (plannedFamily(file.name)?.id ?? 'documents');
-        return item;
-      }
-      item.family = FORMATS[from].family;
-      if (name === 'background') item.to = 'png';
-      else if (name === 'smaller') {
-        item.to = shrinkTo(from);
-        item.size = 'small';
-      } else {
-        const { all, best } = targetsFor(from);
-        item.to = choice && all.includes(choice.to) ? choice.to : best[0];
-        if (choice?.to === from) item.hint = `This file is already in ${label(from)} format, so there is no need to convert it.`;
-        item.clip = { start: 0, length: 6 };
-        settle(item);
-      }
-      return item;
-    }),
-  );
-  tool.items.push(...added);
+  const folders = asked || found.some((f) => f.folder);
+  if (!found.length && !folders) return;
+  const all = await Promise.all(inOrder(found).map(async (f) => ({ ...f, from: await detect(f.file).catch(() => null) })));
+  let good = all;
+  tool.left = '';
+  if (tool.pages) {
+    if (folders) good = all.filter((f) => f.from === 'pdf' || FORMATS[f.from]?.family === 'images');
+    if (good.length) pdf.add(good);
+  } else {
+    const items = all.map((f) => newItem(name, f, choice));
+    const added = folders ? items.filter((i) => i.status !== 'unsupported') : items;
+    good = added;
+    tool.items.push(...added);
+  }
+  if (good.length < all.length) {
+    const lost = all.length - good.length;
+    tool.left = good.length ? `${plural(lost)} in the folder ${lost === 1 ? 'was' : 'were'} left out, because Dotto cannot use ${lost === 1 ? 'it' : 'them'} here.` : 'Dotto cannot use the files in this folder here.';
+  } else if (!all.length) tool.left = 'This folder is empty.';
   if (current !== name) location.hash = `#${name}`;
   else render();
   if (tool.auto) runAll(name);
@@ -165,14 +188,14 @@ addEventListener('drop', (e) => {
   depth = 0;
   $('#overlay').hidden = true;
   wanted = null;
-  // Folders arrive as entries without content, so leave them out.
-  const files = [...e.dataTransfer.items].filter((i) => i.kind === 'file' && !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile());
-  addFiles(toolUnder(e), files.filter(Boolean));
+  const name = toolUnder(e);
+  const whole = [...e.dataTransfer.items].some((i) => i.webkitGetAsEntry?.()?.isDirectory);
+  fromDrop(e.dataTransfer).then((found) => addFiles(name, found, whole));
 });
 addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files ?? [])];
   wanted = null;
-  if (files.length) addFiles(current ?? 'convert', files);
+  if (files.length) addFiles(current ?? 'convert', fromPicker(files));
 });
 
 /* ---------- Working through the list ---------- */
@@ -199,13 +222,14 @@ function change(item, changes, focus) {
 }
 
 async function run(name, item) {
-  const { signal } = TOOLS[name].stopper;
+  const tool = TOOLS[name];
+  const { signal } = tool.stopper;
   const cut = name === 'background';
   item.status = 'working';
   item.error = '';
   forget(item);
   item.progress = cut ? 'Removing the background…' : name === 'smaller' ? 'Making it smaller…' : 'Converting…';
-  render();
+  refresh(name);
   const { from, to } = item;
   const own = { ...settings[name] };
   let { size } = item;
@@ -222,7 +246,8 @@ async function run(name, item) {
   };
   try {
     const clip = name === 'convert' && hasSizes(from, to) ? item.clip : null;
-    if (own.limit && from === to && item.file.size <= own.limit) item.result = { name: item.file.name, blob: item.file, same: true, under: true };
+    if (name === 'convert' && from === to && !changed('convert', { ...normal('convert'), quality: own.quality, side: own.side })) item.result = { name: item.file.name, blob: item.file, same: true, kept: true };
+    else if (own.limit && from === to && item.file.size <= own.limit) item.result = { name: item.file.name, blob: item.file, same: true, under: true };
     else item.result = await convert(item.file, from, to, { cut, mask: item.mask, logo: item.logo, changes: item.changes, size, clip, settings: own, onlySmaller: name === 'smaller', report, signal });
     if (item.result.same && own.limit && item.file.size <= own.limit) item.result.under = true;
     item.mask = item.result.mask;
@@ -232,8 +257,12 @@ async function run(name, item) {
     item.status = signal.aborted ? 'ready' : 'failed';
     item.error = signal.aborted ? '' : e.message;
   }
-  render();
+  tool.finished++;
+  refresh(name);
 }
+
+// Videos, music and moving GIFs are worked on one at a time.
+const heavy = (item) => ['video', 'audio'].includes(item.family) || item.from === 'gif';
 
 async function runAll(name) {
   const tool = TOOLS[name];
@@ -242,29 +271,45 @@ async function runAll(name) {
   tool.changed = false;
   tool.stopper = new AbortController();
   tool.openId = 0;
-  while (!tool.stopper.signal.aborted) {
-    const next = tool.items.find((i) => i.status === 'ready');
-    if (!next) break;
-    await run(name, next);
-  }
+  tool.started = performance.now();
+  tool.finished = 0;
+  const next = () => tool.items.find((i) => i.status === 'ready' && !(heavy(i) && tool.items.some((x) => x.status === 'working' && heavy(x))));
+  const work = async () => {
+    for (let item = next(); item && !tool.stopper.signal.aborted; item = next()) await run(name, item);
+  };
+  // Photos and tables go a few at a time. Cutting out needs a lot of memory.
+  await Promise.all(Array.from({ length: name === 'background' ? 1 : LANES }, work));
   tool.busy = false;
-  render();
+  if (tool.finished > 20) rest();
+  refresh(name);
 }
 
-function save({ name, blob }) {
-  const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-const useful = (item) => item.status === 'done' && !item.result.same;
+const useful = (item) => item.status === 'done' && (!item.result.same || item.result.kept);
 
 async function downloadAll(tool) {
-  const done = tool.items.filter(useful).map((i) => i.result);
-  save(done.length === 1 ? done[0] : { name: 'dotto-files.zip', blob: await zip(done) });
+  const done = tool.items.filter(useful).map((i) => ({ ...i.result, folder: i.folder }));
+  if (done.length === 1) return save(done[0]);
+  // Browsers cannot handle a ZIP of any size, so a lot of files become several.
+  const packs = [[]];
+  let size = 0;
+  for (const file of done) {
+    if (size && size + file.blob.size > 1_900_000_000) {
+      packs.push([]);
+      size = 0;
+    }
+    packs.at(-1).push(file);
+    size += file.blob.size;
+  }
+  const tops = new Set(done.map((f) => f.folder.split('/')[0]));
+  const base = tops.size === 1 && !tops.has('') ? `${[...tops][0]} - dotto` : 'dotto-files';
+  tool.packing = true;
+  render();
+  try {
+    for (const [i, pack] of packs.entries()) save({ name: `${base}${packs.length > 1 ? `-${i + 1}` : ''}.zip`, blob: await zip(pack) });
+  } finally {
+    tool.packing = false;
+    render();
+  }
 }
 
 // The cut out picture on white, made from the finished PNG.
@@ -274,18 +319,6 @@ async function saveOnWhite(item) {
 }
 
 /* ---------- One row for each file ---------- */
-
-function weight(bytes) {
-  if (bytes < 1000) return `${bytes} bytes`;
-  const units = ['KB', 'MB', 'GB'];
-  let n = bytes;
-  let u = -1;
-  while (n >= 999.5 && u < 2) {
-    n /= 1000;
-    u++;
-  }
-  return `${n >= 10 ? Math.round(n) : n.toFixed(1)} ${units[u]}`;
-}
 
 const less = (before, after) => `${Math.round((1 - after / before) * 100)}% smaller`;
 
@@ -324,6 +357,44 @@ function chooseFormat(item, to, everyone = false) {
   render(`to-${item.id}`);
 }
 
+// One format for the whole list. Files that already have it stay as they are,
+// and files that cannot have it keep their own.
+function chooseForAll(to) {
+  const tool = TOOLS.convert;
+  for (const item of tool.items) {
+    if (['unsupported', 'working'].includes(item.status) || item.to === to) continue;
+    if (item.from !== to && !targetsFor(item.from).all.includes(to)) continue;
+    Object.assign(item, { to, status: 'ready', error: '', hint: undefined });
+    settle(item);
+    forget(item);
+  }
+  tool.openId = 0;
+  render('all-to');
+}
+
+let allShown = '';
+
+function renderAll() {
+  const items = current === 'convert' ? TOOLS.convert.items.filter((i) => i.status !== 'unsupported') : [];
+  $('#all').hidden = items.length < 2;
+  if (items.length < 2) return;
+  const froms = [...new Set(items.map((i) => i.from))];
+  const ids = [...new Set(froms.flatMap((from) => targetsFor(from).all))];
+  const same = items.every((i) => i.to === items[0].to) ? items[0].to : '';
+  const state = JSON.stringify([ids, same, TOOLS.convert.busy]);
+  if (state === allShown) return;
+  allShown = state;
+  const best = [...new Set(froms.flatMap((from) => targetsFor(from).best))];
+  const option = (id) => h('option', { value: id, selected: id === same }, label(id));
+  $('#all-to').disabled = TOOLS.convert.busy;
+  $('#all-to').replaceChildren(
+    ...(same ? [] : [h('option', { value: '', selected: true }, 'Different')]),
+    h('optgroup', { label: 'Popular' }, best.map(option)),
+    h('optgroup', { label: 'More' }, ids.filter((id) => !best.includes(id)).map(option)));
+}
+
+$('#all-to').addEventListener('change', (e) => e.target.value && chooseForAll(e.target.value));
+
 function formatPanel(item) {
   const { best, more } = targetsFor(item.from);
   const same = TOOLS.convert.items.filter((i) => i.from === item.from && i.status !== 'working');
@@ -351,6 +422,7 @@ function detailOf(name, item) {
   const before = item.file.size;
   if (item.status === 'working') return item.progress;
   if (item.status !== 'done') return weight(before);
+  if (item.result.kept) return weight(before);
   if (item.result.under) return `${weight(before)}. Already under ${megabytes(settings.smaller.limit)}.`;
   if (item.result.same) return `${weight(before)}. It cannot get smaller this way, so nothing was changed.`;
   const after = item.result.blob.size;
@@ -360,6 +432,7 @@ function detailOf(name, item) {
 }
 
 function noteOf(name, item) {
+  if (name === 'convert' && item.from === item.to) return `It is already ${label(item.to)} and stays as it is.`;
   if (['failed', 'unsupported'].includes(item.status) || item.result?.same) return '';
   if (name === 'convert') return item.hint ?? noteFor(item.from, item.to);
   if (name === 'background') return item.from === 'gif' ? 'Only the first frame of an animated GIF is used.' : '';
@@ -415,11 +488,38 @@ function moveMeter(item) {
   if (bar) setMeter(bar, /(\d+)%/.exec(item.progress)?.[1]);
 }
 
+// With hundreds of files only the rows that changed are built again.
+const rows = new Map();
+
+function rowOf(name, item) {
+  const { result } = item;
+  const open = name === 'convert' && TOOLS.convert.openId === item.id;
+  const state = JSON.stringify([
+    name, item.status, item.to, item.size, item.error, item.hint, item.clip, item.logo, settings[name],
+    result && [result.name, result.blob.size, result.same, result.under, result.previewUrl],
+    name === 'background' && TOOLS.background.busy,
+  ]);
+  const old = rows.get(item.id);
+  if (old && old.state === state && !open && !old.open) return old.el;
+  const el = row(name, item);
+  if (old?.el.isConnected) old.el.replaceWith(el);
+  rows.set(item.id, { state, open, el });
+  return el;
+}
+
+// Moves as little as possible, so that the page does not jump.
+function arrange(list, wanted) {
+  const keep = new Set(wanted);
+  for (const el of [...list.children]) if (!keep.has(el)) el.remove();
+  wanted.forEach((el, i) => list.children[i] !== el && list.insertBefore(el, list.children[i] ?? null));
+}
+
 function row(name, item) {
   const { file, status } = item;
   const ok = status !== 'unsupported';
   const remove = () => {
     forget(item);
+    rows.delete(item.id);
     TOOLS[name].items = TOOLS[name].items.filter((i) => i !== item);
     render();
   };
@@ -444,6 +544,10 @@ function row(name, item) {
       ok && name === 'convert' && formatButton(item),
       ok && name === 'smaller' && !settings.smaller.limit && !chosenLook(name, item) && segments(item, SIZES.slice(1), item.size, pickSize),
       action),
+    name === 'convert' && item.from === 'pdf' && h('div', { class: 'options' }, button('Merge or change pages instead', 'outline', () => {
+      remove();
+      addFiles('pdf', [{ file, folder: '' }]);
+    }, { disabled: status === 'working' })),
     ok && name === 'convert' && hasSizes(item.from, item.to) && h('div', { class: 'options' }, segments(item, SIZES, item.size, pickSize), clipChoice(item)),
     status === 'working' && meter(item),
     item.error && h('p', { class: 'problem' }, item.error),
@@ -461,6 +565,10 @@ function setSetting(name, id, value) {
   const tool = TOOLS[name];
   settings[name] = id ? { ...settings[name], [id]: value } : normal(name);
   saveSettings(settings);
+  if (tool.pages) {
+    pdf.restyle();
+    return render(id ? `set-${id}` : 'set-reset');
+  }
   const fields = SETTINGS[name].filter((f) => !id || f.id === id);
   let again = false;
   for (const item of tool.items) {
@@ -513,6 +621,7 @@ function renderSettings() {
   // Only what matters for the files in the list. With an empty list: everything.
   const fields = SETTINGS[name].filter((f) => (!families.size || f.for.some((x) => families.has(x))) && (!f.when || f.when(settings[name])));
   const count = changed(name, settings[name]);
+  $('#settings-button').hidden = !fields.length;
   // Leave the controls alone while someone may be using them.
   const state = JSON.stringify([name, settingsOpen, tool.busy, settings[name], fields.map((f) => f.id)]);
   if (state === settingsShown) return;
@@ -520,7 +629,7 @@ function renderSettings() {
   const button = $('#settings-button');
   button.setAttribute('aria-expanded', String(settingsOpen));
   button.replaceChildren(icon('M2 5h7M13 5h3M2 13h3M9 13h7M11 3v4M7 11v4'), 'Settings', count ? h('span', { class: 'count' }, `${count} changed`) : '');
-  $('#settings').hidden = !settingsOpen;
+  $('#settings').hidden = !settingsOpen || !fields.length;
   $('#settings').replaceChildren(
     ...fields.map((f) => h('div', { class: `field is-${f.kind}` },
       f.kind === 'switch' ? h('label', {}, control(name, f), f.label) : [h('label', { for: `set-${f.id}` }, f.label), control(name, f)],
@@ -551,6 +660,10 @@ function summary(name, tool) {
     let sub = 'Big files can take a few seconds.';
     if (name === 'background') sub = 'This takes around 10 seconds for each photo.';
     if (left.some((i) => i.family === 'video')) sub = 'Long videos take a while. Keep this page open.';
+    else if (tool.finished > 2 && left.length > 2) {
+      const each = (performance.now() - tool.started) / 1000 / tool.finished;
+      sub = `${timeLeft(each * left.length)}. Keep this page open.`;
+    }
     return { heading: total === 1 ? verb : `${verb}, ${at} of ${total}`, sub, button: 'Stop', act: () => tool.stopper.abort(new Error('Stopped')) };
   }
   if (ready) {
@@ -567,6 +680,7 @@ function summary(name, tool) {
       sub = `${weight(before)} became ${weight(after)}. ${lost}`;
       if (after < before) heading = less(before, after);
     }
+    if (tool.packing) return { heading, sub: 'Putting everything into one ZIP file.' };
     return { heading, sub, button: good === 1 ? 'Download' : 'Download all', act: () => downloadAll(tool) };
   }
   if (done) return { heading: 'Nothing to gain', sub: 'These files are already as small as Dotto can make them.' };
@@ -575,41 +689,66 @@ function summary(name, tool) {
 
 let act = null;
 
+const refresh = (name) => current === name && render();
+
 function render(focusKey) {
   if (!current) return;
   const tool = TOOLS[current];
   const has = tool.items.length > 0;
   const key = focusKey ?? document.activeElement?.dataset?.key;
-  const info = has ? summary(current, tool) : { heading: tool.title, sub: tool.intro };
+  const info = !has ? { heading: tool.title, sub: tool.intro } : tool.pages ? pdf.summary() : summary(current, tool);
   act = info.act;
   $('#main-action').hidden = !info.button;
   if (info.button) $('#main-action').textContent = info.button;
   if ($('#heading').textContent !== info.heading) $('#heading').textContent = info.heading;
   if ($('#sub').textContent !== info.sub) $('#sub').textContent = info.sub;
+  $('#left').hidden = !tool.left;
+  if ($('#left').textContent !== (tool.left ?? '')) $('#left').textContent = tool.left ?? '';
   $('#empty').hidden = has;
   $('#after').hidden = !has;
   $('#clear').disabled = tool.busy;
-  $('#add').textContent = current === 'background' ? 'Add more photos' : 'Add more files';
+  $('#undo').hidden = !tool.pages || !pdf.canUndo();
+  $('#add').textContent = { background: 'Add more photos', pdf: 'Add PDFs or photos' }[current] ?? 'Add more files';
   if (!has) {
     $('#empty-text').textContent = tool.empty;
     $('#empty-choose').textContent = tool.choose;
     $('#empty-art').src = tool.art;
   }
   renderSettings();
-  $('#files').replaceChildren(...tool.items.map((i) => row(current, i)));
-  if (key) document.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+  renderAll();
+  arrange($('#files'), tool.pages ? pdf.rows() : tool.items.map((i) => rowOf(current, i)));
+  if (key && document.activeElement?.dataset?.key !== key) document.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
 }
+
+pdf.setUp({ render: () => refresh('pdf'), settings: () => settings.pdf });
 
 $('#main-action').addEventListener('click', () => act?.());
 $('#add').addEventListener('click', () => pick(current));
+$('#add-folder').addEventListener('click', () => pickFolder(current));
 $('#empty-choose').addEventListener('click', () => pick(current));
+$('#empty-folder').addEventListener('click', () => pickFolder(current));
+$('#undo').addEventListener('click', () => pdf.undo());
+addEventListener('keydown', (e) => {
+  if (current !== 'pdf' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.code !== 'KeyZ' || e.target.matches('input') || !pdf.canUndo()) return;
+  e.preventDefault();
+  pdf.undo();
+});
 $('#clear').addEventListener('click', () => {
-  TOOLS[current].items.forEach(forget);
-  TOOLS[current].items = [];
+  const tool = TOOLS[current];
+  tool.left = '';
+  if (tool.pages) pdf.clear();
+  else {
+    for (const item of tool.items) {
+      forget(item);
+      rows.delete(item.id);
+    }
+    tool.items = [];
+  }
   render();
   $('#heading').focus({ preventScroll: true });
 });
 document.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => pick(b.dataset.pick)));
+document.querySelectorAll('[data-folder]').forEach((b) => b.addEventListener('click', () => pickFolder(b.dataset.folder)));
 
 /* ---------- Home page ---------- */
 
@@ -620,17 +759,16 @@ function renderCards() {
     ...FAMILIES.map((f) => {
       const ids = readable.filter((id) => FORMATS[id].family === f.id);
       const open = openCards.has(f.id);
-      return h('article', { class: f.ready ? 'card' : 'card soon' },
+      return h('article', { class: 'card' },
         h('div', { class: 'card-top' },
-          h('div', {}, h('h3', {}, f.label), h('div', { class: 'mono small' }, f.ready ? `${ids.length} formats` : 'Coming later')),
+          h('div', {}, h('h3', {}, f.label), h('div', { class: 'mono small' }, plural(ids.length, 'format'))),
           art(f.id)),
-        f.ready
-          ? h('div', { class: 'popular' }, f.popular.map(([from, to]) =>
-              h('button', { type: 'button', onclick: () => pick('convert', { from, to }) }, `${label(from)} to ${label(to)}`, arrow())))
-          : h('p', { class: 'planned' }, `${f.planned.slice(0, 4).join(', ')} and ${f.planned.length - 4} more formats are planned.`),
-        f.ready && open && h('div', { class: 'chips' }, ids.map((id) =>
+        h('div', { class: 'popular' }, f.popular.map(([from, to]) =>
+              h('button', { type: 'button', onclick: () => pick('convert', { from, to }) }, `${label(from)} to ${label(to)}`, arrow()))),
+        f.planned && h('p', { class: 'planned' }, `${f.planned.slice(0, 3).join(', ')} and ${f.planned.length - 3} more will follow.`),
+        open && h('div', { class: 'chips' }, ids.map((id) =>
           h('button', { type: 'button', class: 'chip', onclick: () => search(label(id)) }, label(id)))),
-        f.ready && h('button', {
+        ids.length > 3 && h('button', {
           type: 'button', class: 'outline', 'aria-expanded': String(open), 'data-key': `card-${f.id}`,
           onclick: () => {
             open ? openCards.delete(f.id) : openCards.add(f.id);
@@ -658,11 +796,12 @@ function renderResults() {
   if (!words.length) return;
   const [first, second] = words;
   const starts = (list) => first.length > 2 && list.some((w) => w.startsWith(first));
-  const tool = starts(['background', 'remove', 'cutout', 'transparent']) ? 'background' : starts(['compress', 'smaller', 'shrink', 'reduce']) ? 'smaller' : null;
+  const tool = starts(['background', 'remove', 'cutout', 'transparent']) ? 'background' : starts(['compress', 'smaller', 'shrink', 'reduce']) ? 'smaller' : starts(['merge', 'combine', 'join', 'split', 'rotate', 'pages']) ? 'pdf' : null;
+  const offer = (name, family) => h('div', { class: 'result' },
+    h('div', { class: 'who wide' }, art(family), h('div', { class: 'result-name' }, TOOLS[name].title)),
+    h('button', { type: 'button', class: 'outline', onclick: () => pick(name) }, TOOLS[name].choose));
   if (tool) {
-    $('#results').replaceChildren(h('div', { class: 'result' },
-      h('div', { class: 'who' }, art('images'), h('div', { class: 'result-name' }, TOOLS[tool].title)),
-      h('button', { type: 'button', class: 'outline', onclick: () => pick(tool) }, TOOLS[tool].choose)));
+    $('#results').replaceChildren(offer(tool, tool === 'pdf' ? 'documents' : 'images'));
     return;
   }
   const found = readable
@@ -675,14 +814,15 @@ function renderResults() {
     .sort((a, b) => b.hit - a.hit);
   const exact = found.filter((r) => r.hit === 3);
   const list = exact.length ? exact : found;
-  const planned = FAMILIES.find((f) => !f.ready && (f.id.startsWith(first) || f.planned.some((p) => p.toLowerCase() === first)));
+  const planned = FAMILIES.find((f) => f.planned?.some((p) => p.toLowerCase() === first));
   $('#results').replaceChildren(
+    ...(words.includes('pdf') ? [offer('pdf', 'documents')] : []),
     ...list.map(({ id, to }) =>
       h('div', { class: 'result' },
         h('div', { class: 'who' }, art(FORMATS[id].family), h('div', {}, h('div', { class: 'result-name' }, label(id)), h('div', { class: 'mono small' }, FAMILIES.find((f) => f.id === FORMATS[id].family).label))),
         h('div', { class: 'chips' }, h('span', { class: 'mono' }, 'to'), to.map((t) =>
           h('button', { type: 'button', class: 'chip', 'aria-label': `Convert ${label(id)} to ${label(t)}`, onclick: () => pick('convert', { from: id, to: t }) }, label(t)))))),
-    ...(list.length ? [] : [h('p', {}, planned ? `${planned.label} are planned but not ready yet.` : 'Dotto cannot do that conversion yet. Check the spelling or try another format.')]),
+    ...(list.length || words.includes('pdf') ? [] : [h('p', {}, planned ? `Dotto cannot open ${first.toUpperCase()} files yet, but it is planned.` : 'Dotto cannot do that conversion yet. Check the spelling or try another format.')]),
   );
 }
 

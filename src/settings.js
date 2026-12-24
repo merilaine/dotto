@@ -28,6 +28,10 @@ export const SETTINGS = {
     { id: 'height', for: ['video'], kind: 'choice', label: 'Video size', options: HEIGHTS, off: '0' },
     { id: 'mute', for: ['video'], kind: 'switch', label: 'Remove the sound from videos', off: false },
   ],
+  pdf: [
+    { id: 'paper', for: ['images'], kind: 'choice', label: 'Pages for photos', options: [['photo', 'Shaped like the photo'], ['a4', 'A4 with a white edge'], ['letter', 'US Letter with a white edge']], off: 'photo' },
+    { id: 'photos', for: ['images'], kind: 'choice', label: 'Quality of photos', options: [['good', 'Good, smaller file'], ['full', 'Original quality']], off: 'good', hint: 'Good is enough for reading and printing.' },
+  ],
 };
 
 const KEY = 'dotto-settings';

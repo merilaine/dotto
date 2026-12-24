@@ -43,8 +43,10 @@ export const FORMATS = {
   sgi: image('SGI', 'x-sgi', ['sgi', 'rgb'], false),
   pgm: image('PGM', 'x-portable-graymap', ['pgm'], false),
   pbm: image('PBM', 'x-portable-bitmap', ['pbm'], false),
-  // Images can be saved as PDF. Reading PDF comes with the document formats.
-  pdf: { label: 'PDF', family: 'documents', mime: 'application/pdf', ext: ['pdf'], read: false, write: true, why: 'Easy to print and send' },
+  // Images can be saved as PDF, and src/pdf reads it.
+  pdf: { label: 'PDF', family: 'documents', mime: 'application/pdf', ext: ['pdf'], read: true, write: true, why: 'Easy to print and send' },
+  docx: { label: 'DOCX', family: 'documents', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ext: ['docx'], read: false, write: true, why: 'To edit in Word' },
+  txt: { label: 'TXT', family: 'documents', mime: 'text/plain', ext: ['txt'], read: false, write: true, why: 'Only the text' },
 
   // What phones record: an MP4 or MOV file with HEVC (H.265) video inside.
   // src/detect.js finds out, because the name of the file does not tell.
@@ -86,11 +88,11 @@ export const FORMATS = {
 };
 
 export const FAMILIES = [
-  { id: 'images', label: 'Images', ready: true, popular: [['heic', 'jpg'], ['png', 'webp'], ['svg', 'png']] },
-  { id: 'video', label: 'Video', ready: true, popular: [['hevc', 'mp4'], ['mp4', 'gif'], ['mp4', 'mp3']] },
-  { id: 'audio', label: 'Audio', ready: true, popular: [['m4a', 'mp3'], ['wav', 'mp3'], ['flac', 'wav']] },
-  { id: 'data', label: 'Data', ready: true, popular: [['xlsx', 'csv'], ['csv', 'xlsx'], ['json', 'csv']] },
-  { id: 'documents', label: 'Documents', ready: false, planned: ['PDF', 'DOCX', 'TXT', 'MD', 'HTML', 'RTF', 'ODT', 'EPUB', 'TEX', 'RST'] },
+  { id: 'images', label: 'Images', popular: [['heic', 'jpg'], ['png', 'webp'], ['svg', 'png']] },
+  { id: 'video', label: 'Video', popular: [['hevc', 'mp4'], ['mp4', 'gif'], ['mp4', 'mp3']] },
+  { id: 'audio', label: 'Audio', popular: [['m4a', 'mp3'], ['wav', 'mp3'], ['flac', 'wav']] },
+  { id: 'data', label: 'Data', popular: [['xlsx', 'csv'], ['csv', 'xlsx'], ['json', 'csv']] },
+  { id: 'documents', label: 'Documents', popular: [['pdf', 'docx'], ['pdf', 'jpg'], ['pdf', 'txt']], planned: ['DOCX', 'TXT', 'MD', 'HTML', 'RTF', 'ODT', 'EPUB', 'TEX', 'RST'] },
 ];
 
 // Moving pictures: from these a GIF or WebP is a short animation.
@@ -105,14 +107,16 @@ const BEST = {
   data: ['csv', 'xlsx', 'json', 'ods'],
   video: ['mp4', 'gif', 'mp3', 'webm'],
   audio: ['mp3', 'wav', 'm4a', 'flac'],
+  documents: ['docx', 'jpg', 'txt'],
 };
 
 // Formats of another family that a file can also become.
-const ALSO = { images: ['pdf'], video: ['gif', 'webp', 'mp3', 'm4a', 'wav'], audio: [], data: [] };
+const ALSO = { images: ['pdf'], video: ['gif', 'webp', 'mp3', 'm4a', 'wav'], audio: [], data: [], documents: ['jpg', 'png'] };
 const FROM_GIF = ['mp4', 'webm'];
 
 const WHY = {
   video: { mp4: 'Plays almost everywhere', mp3: 'Only the sound', gif: 'Short animation, no sound', webm: 'Small, good for websites' },
+  documents: { jpg: 'Every page as a picture' },
   audio: { mp3: 'Plays almost everywhere', wav: 'Best for editing', m4a: 'Small, good on Apple', flac: 'Keeps full quality' },
 };
 
@@ -155,11 +159,16 @@ export function formatFromName(name) {
 
 export function plannedFamily(name) {
   const ext = name.split('.').pop().toUpperCase();
-  return FAMILIES.find((f) => !f.ready && f.planned.some((p) => p.toUpperCase() === ext)) ?? null;
+  return FAMILIES.find((f) => f.planned?.some((p) => p.toUpperCase() === ext)) ?? null;
 }
 
 // Things a person should know before converting.
 export function noteFor(from, to) {
+  if (from === 'pdf') {
+    if (to === 'docx') return 'Text, lists, pictures and simple tables can be edited in Word. A complicated layout may shift, and a scan stays a picture.';
+    if (to === 'txt') return '';
+    return 'With several pages you get a ZIP with one picture for each page.';
+  }
   if (FORMATS[from].family === 'video') {
     if (to === 'gif') return 'GIF files are always heavy. The same clip as WebP is about 3 times smaller, and as MP4 many times smaller.';
     if (to === 'webp') return 'A moving picture without sound. Browsers and many chat apps show it.';

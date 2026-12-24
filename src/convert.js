@@ -1,32 +1,48 @@
 import { FORMATS } from './formats.js';
+import { startWorker } from './guard.js';
+import workerUrl from './worker.js?worker&url';
 
-// Video and sound get a worker of their own. It can be stopped, or thrown away
-// after a big file to free the memory, without losing the other tools.
-const workers = { media: null, other: null };
-const waiting = { media: new Map(), other: new Map() };
+// Every lane is a worker with its own queue, one file at a time. Video and sound
+// have a lane of their own, and so does cutting out, because its model is large.
+// Photos and tables are shared out over a few lanes, so many of them go faster.
+const cores = navigator.hardwareConcurrency || 2;
+export const LANES = matchMedia('(pointer: coarse)').matches ? Math.min(2, cores) : Math.min(4, Math.max(1, cores >> 1));
+const lanes = {};
+const lane = (id) => (lanes[id] ??= { worker: null, jobs: new Map(), last: Promise.resolve(), length: 0, done: 0 });
 let nextId = 1;
-const turn = { media: Promise.resolve(), other: Promise.resolve() }; // one file at a time in each worker
 
-function getWorker(kind) {
-  if (workers[kind]) return workers[kind];
-  const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+function freest() {
+  let best = lane('0');
+  for (let i = 1; i < LANES; i++) if (lane(`${i}`).length < best.length) best = lane(`${i}`);
+  return best;
+}
+
+async function getWorker(at) {
+  if (at.worker) return at.worker;
+  const worker = await startWorker(workerUrl);
   worker.onmessage = ({ data }) => {
-    const job = waiting[kind].get(data.id);
+    const job = at.jobs.get(data.id);
     if (data.progress) return job?.report(data.progress);
-    waiting[kind].delete(data.id);
+    at.jobs.delete(data.id);
     if (data.error) job?.reject(new Error(data.error));
     else job?.resolve(data.files);
   };
-  worker.onerror = () => stop(kind, new Error('The converter stopped. The file may be too large for your browser.'));
-  workers[kind] = worker;
+  worker.onerror = () => stop(at, new Error('The converter stopped. The file may be too large for your browser.'));
+  at.worker = worker;
   return worker;
 }
 
-function stop(kind, error) {
-  workers[kind]?.terminate();
-  workers[kind] = null;
-  for (const job of waiting[kind].values()) job.reject(error);
-  waiting[kind].clear();
+function stop(at, error) {
+  at.worker?.terminate();
+  at.worker = null;
+  at.done = 0;
+  for (const job of at.jobs.values()) job.reject(error);
+  at.jobs.clear();
+}
+
+// After a long list: gives the memory of idle workers back.
+export function rest() {
+  for (const [id, at] of Object.entries(lanes)) if (id !== 'cut' && !at.length) stop(at);
 }
 
 // SVG is the one format only the page itself can draw.
@@ -65,19 +81,44 @@ async function drawSvg(file) {
 
 const safeName = (s) => s.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'file';
 
+// Packs files one after another, so that hundreds of photos do not have to fit in
+// the memory at once. folder: where in the ZIP the file goes.
 export async function zip(entries) {
-  const { zip: pack } = await import('fflate');
+  const { Zip, ZipDeflate, ZipPassThrough } = await import('fflate');
   const used = new Set();
-  const tree = {};
-  for (const { name, blob } of entries) {
-    const dot = name.lastIndexOf('.');
-    let unique = name;
-    for (let n = 2; used.has(unique.toLowerCase()); n++) unique = `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
-    used.add(unique.toLowerCase());
-    tree[unique] = new Uint8Array(await blob.arrayBuffer());
+  const parts = [];
+  let chunks = [];
+  let size = 0;
+  let failed = null;
+  const pack = new Zip((e, chunk) => {
+    if (e) failed = e;
+    else {
+      chunks.push(chunk);
+      size += chunk.length;
+    }
+  });
+  for (const { name, blob, folder = '' } of entries) {
+    const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+    const path = (n) => `${folder ? `${folder}/` : ''}${n === 1 ? name : `${name.slice(0, dot)} (${n})${name.slice(dot)}`}`;
+    let n = 1;
+    while (used.has(path(n).toLowerCase())) n++;
+    used.add(path(n).toLowerCase());
+    // Photos, videos and music do not get smaller in a ZIP. Tables do.
+    const packed = /^text|json|xml|yaml|bmp|x-tga|pixmap|wav|aiff/.test(blob.type);
+    const file = packed ? new ZipDeflate(path(n), { level: 6 }) : new ZipPassThrough(path(n));
+    pack.add(file);
+    file.push(new Uint8Array(await blob.arrayBuffer()), true);
+    if (failed) throw failed;
+    // The browser may keep a finished part on the disk.
+    if (size > 50_000_000) {
+      parts.push(new Blob(chunks));
+      chunks = [];
+      size = 0;
+    }
   }
-  const bytes = await new Promise((resolve, reject) => pack(tree, { level: 1 }, (e, out) => (e ? reject(e) : resolve(out))));
-  return new Blob([bytes], { type: 'application/zip' });
+  pack.end();
+  if (failed) throw failed;
+  return new Blob([...parts, ...chunks], { type: 'application/zip' });
 }
 
 // Returns { name, blob } ready to download.
@@ -87,42 +128,55 @@ export async function zip(entries) {
 // settings: see src/settings.js. onlySmaller: keep the original if it is smaller.
 // report(text) is called with news on the way.
 export async function convert(file, from, to, { cut = false, mask, logo, changes, touch, size = 'best', clip = null, settings = {}, onlySmaller = false, report = () => {}, signal } = {}) {
-  const moving = from === 'gif' && !cut && ['gif', 'webp', 'mp4', 'webm'].includes(to);
-  const kind = moving || ['video', 'audio'].includes(FORMATS[from].family) ? 'media' : 'other';
-  const job = { id: nextId++, from, to, cut, mask, logo, changes, touch, size, clip, settings, base: document.baseURI };
-  const transfer = [];
-  if (from === 'svg') {
-    job.bitmap = await drawSvg(file);
-    transfer.push(job.bitmap);
-  } else if (kind === 'media') {
-    job.file = file; // read piece by piece, so big videos fit
-  } else {
-    try {
-      job.bytes = new Uint8Array(await file.arrayBuffer());
-    } catch {
-      throw new Error('This file could not be opened. It may have been moved or deleted.');
-    }
-    transfer.push(job.bytes.buffer);
+  if (from === 'pdf') {
+    const { exportPdf } = await import('./pdf/export.js');
+    return finish(file, to, await exportPdf(file, to, { report, signal, settings }));
   }
-  const before = turn[kind];
+  const moving = from === 'gif' && !cut && ['gif', 'webp', 'mp4', 'webm'].includes(to);
+  const media = moving || ['video', 'audio'].includes(FORMATS[from].family);
+  const at = media ? lane('media') : cut ? lane('cut') : freest();
+  const job = { id: nextId++, from, to, cut, mask, logo, changes, touch, size, clip, settings, base: document.baseURI };
+  const before = at.last;
   let next;
-  turn[kind] = new Promise((resolve) => (next = resolve));
+  at.last = new Promise((resolve) => (next = resolve));
+  at.length++;
   await before;
+  const quit = () => stop(at, signal.reason);
   let files;
-  const quit = () => stop(kind, signal.reason);
   try {
+    signal?.throwIfAborted();
+    const transfer = [];
+    if (from === 'svg') {
+      job.bitmap = await drawSvg(file);
+      transfer.push(job.bitmap);
+    } else if (media) {
+      job.file = file; // read piece by piece, so big videos fit
+    } else {
+      try {
+        job.bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        throw new Error('This file could not be opened. It may have been moved or deleted.');
+      }
+      transfer.push(job.bytes.buffer);
+    }
+    const worker = await getWorker(at);
     signal?.throwIfAborted();
     files = await new Promise((resolve, reject) => {
       signal?.addEventListener('abort', quit, { once: true });
-      const worker = getWorker(kind);
-      waiting[kind].set(job.id, { resolve, reject, report });
+      at.jobs.set(job.id, { resolve, reject, report });
       worker.postMessage(job, transfer);
     });
   } finally {
     signal?.removeEventListener('abort', quit);
+    at.length--;
     next();
   }
-  if (kind === 'media' && file.size > 50_000_000) stop(kind);
+  // A new worker now and then, because some packages never give memory back.
+  if (media ? file.size > 50_000_000 : !cut && ++at.done >= 40) stop(at);
+  return finish(file, to, files, { cut, onlySmaller });
+}
+
+async function finish(file, to, files, { cut = false, onlySmaller = false } = {}) {
   const { mime, ext } = FORMATS[to];
   const base = (file.name.replace(/\.[^.]+$/, '') || 'file') + (cut ? ' - no background' : '');
   const out = files.map((f) => ({

@@ -370,3 +370,37 @@ export function largestIcon(b) {
   out.set(picture, 22);
   return { bytes: out, mime: 'image/x-icon' };
 }
+
+// The size of a JPG, or null when it is stored turned or in another way that
+// should be left to the browser.
+export function jpegSize(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let size = null;
+  for (let at = 2; at + 9 < bytes.length && bytes[at] === 0xff; at += 2 + view.getUint16(at + 2)) {
+    const kind = bytes[at + 1];
+    if (kind === 0xe1 && view.getUint32(at + 4) === 0x45786966) {
+      // Inside the photo details: which way is up
+      const tiff = at + 10;
+      const little = view.getUint16(tiff) === 0x4949;
+      const list = tiff + view.getUint32(tiff + 4, little);
+      if (list + 2 > bytes.length) return null;
+      for (let i = 0, n = view.getUint16(list, little); i < n && list + 14 + i * 12 <= bytes.length; i++) {
+        const entry = list + 2 + i * 12;
+        if (view.getUint16(entry, little) === 0x112 && view.getUint16(entry + 8, little) > 1) return null;
+      }
+    }
+    if (kind === 0xe2 && view.getUint32(at + 4) === 0x4943435f) {
+      // Newer phones use richer colours, which would look dull in a PDF.
+      const profile = String.fromCharCode(...bytes.subarray(at, Math.min(bytes.length, at + view.getUint16(at + 2)))).replaceAll('\0', '');
+      if (!profile.includes('sRGB')) return null;
+    }
+    if (kind >= 0xc0 && kind <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(kind)) {
+      // Only ordinary colour and grey photos
+      if (![0xc0, 0xc1, 0xc2].includes(kind) || ![1, 3].includes(bytes[at + 9])) return null;
+      size = { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
+      break;
+    }
+    if (kind === 0xda) break;
+  }
+  return size;
+}

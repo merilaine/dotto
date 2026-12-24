@@ -1,5 +1,8 @@
 // Conversions run here, away from the page, so it never freezes.
 import { FORMATS } from './formats.js';
+import { passOn } from './guard.js';
+
+passOn();
 
 self.onmessage = async ({ data: job }) => {
   try {

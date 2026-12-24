@@ -9,7 +9,7 @@
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Dotto: free file converter</title>
-    <meta name="description" content="Convert photos, video, music and spreadsheets, remove backgrounds and make files smaller. Free, open source, and your files are never uploaded." />
+    <meta name="description" content="Convert photos, video, music and spreadsheets, remove backgrounds, make files smaller and put PDFs together. Free, open source, and your files are never uploaded." />
     <meta name="theme-color" content="#E6E9F1" />
     <script src="./theme.js"></script>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -23,6 +23,7 @@
         <a href="#convert">Convert</a>
         <a href="#background">Remove background</a>
         <a href="#smaller">Make smaller</a>
+        <a href="#pdf">PDF</a>
         <a data-github hidden>GitHub</a>
       </nav>
       <button id="theme" type="button" aria-label="Switch theme">
@@ -38,9 +39,13 @@
       <section class="drop" aria-label="Add files">
         <div class="drop-inner">
           <div class="drop-text">
-            <h2>Drop files here</h2>
-            <p>Dotto recognises the file and suggests the best format for it.</p>
-            <button class="cta" data-pick="convert" type="button">Choose files</button>
+            <h2>Drop files or a folder here</h2>
+            <p>One file or hundreds of photos at once. Dotto recognises each one and suggests the best format.</p>
+            <div class="choose">
+              <button class="cta" data-pick="convert" type="button">Choose files</button>
+              <button class="outline" data-folder="convert" type="button">Choose a folder</button>
+            </div>
+            <p class="hint folder-hint">For a folder your browser may ask about an "upload". Nothing is sent, the files stay on this device.</p>
           </div>
           <div class="drop-art"><img src="./hero.webp" alt="" width="1043" height="984" /></div>
         </div>
@@ -58,6 +63,12 @@
           <h2>Make files smaller</h2>
           <p>Photos, GIFs, videos and music that weigh less and still look and sound good.</p>
           <button class="cta" data-pick="smaller" type="button">Choose files</button>
+        </article>
+        <article data-tool="pdf">
+          <img src="./pdf.webp" alt="" width="1000" height="620" />
+          <h2>Put PDFs together</h2>
+          <p>Two, three or more become one. Move, turn and delete pages, and add photos.</p>
+          <button class="cta" data-pick="pdf" type="button">Choose PDFs</button>
         </article>
       </section>
 
@@ -84,15 +95,24 @@
         <button class="cta big" id="main-action" type="button"></button>
       </div>
       <div class="settings">
-        <button class="gear" id="settings-button" type="button" aria-expanded="false" aria-controls="settings"></button>
+        <div class="settings-line">
+          <button class="gear" id="settings-button" type="button" aria-expanded="false" aria-controls="settings"></button>
+          <button class="gear" id="undo" type="button" hidden>Undo</button>
+          <label id="all" hidden>Convert all to <select id="all-to" data-key="all-to"></select></label>
+        </div>
         <div id="settings" hidden></div>
       </div>
+      <p class="problem" id="left" role="status" hidden></p>
       <section class="drop" id="empty" aria-label="Add files">
         <div class="drop-inner">
           <div class="drop-text">
-            <h2>Drop files here</h2>
+            <h2>Drop files or a folder here</h2>
             <p id="empty-text"></p>
-            <button class="cta" id="empty-choose" type="button"></button>
+            <div class="choose">
+              <button class="cta" id="empty-choose" type="button"></button>
+              <button class="outline" id="empty-folder" type="button">Choose a folder</button>
+            </div>
+            <p class="hint folder-hint">For a folder your browser may ask about an "upload". Nothing is sent, the files stay on this device.</p>
           </div>
           <div class="drop-art"><img id="empty-art" src="./hero.webp" alt="" /></div>
         </div>
@@ -100,11 +120,13 @@
       <ul id="files"></ul>
       <div class="after" id="after">
         <button class="add" id="add" type="button">Add more files</button>
+        <button class="outline folder" id="add-folder" type="button">Add a folder</button>
         <button class="outline" id="clear" type="button">Clear the list</button>
       </div>
     </main>
 
     <input id="picker" type="file" multiple hidden />
+    <input id="folder-picker" type="file" webkitdirectory hidden />
     <dialog id="touch" aria-labelledby="touch-name">
       <div class="touch-line">
         <h2 id="touch-name"></h2>
@@ -127,6 +149,26 @@
       </div>
       <p id="touch-help" aria-live="polite"></p>
       <div id="touch-view"><canvas id="touch-canvas"></canvas></div>
+    </dialog>
+    <dialog id="leaf" aria-labelledby="leaf-name">
+      <div class="touch-line">
+        <div class="leaf-title">
+          <h2 id="leaf-name"></h2>
+          <p class="mono small" id="leaf-place" aria-live="polite"></p>
+        </div>
+        <button type="button" class="dark" id="leaf-close">Done</button>
+      </div>
+      <div id="leaf-view"></div>
+      <div class="touch-line leaf-acts">
+        <button type="button" class="outline" id="leaf-back">Previous</button>
+        <button type="button" class="outline" id="leaf-next">Next</button>
+        <div class="push">
+          <button type="button" class="outline" id="leaf-turn">Turn</button>
+          <button type="button" class="outline" id="leaf-earlier">Move back</button>
+          <button type="button" class="outline" id="leaf-later">Move forward</button>
+          <button type="button" class="outline" id="leaf-delete">Delete</button>
+        </div>
+      </div>
     </dialog>
     <div id="overlay" hidden><span id="overlay-text"></span></div>
     <noscript>Dotto needs JavaScript to convert files on your device.</noscript>

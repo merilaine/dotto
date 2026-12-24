@@ -34,6 +34,7 @@ export function sniff(bytes) {
   if (text(0, 3) === 'ID3') return 'mp3';
   if (starts(0x1a, 0x45, 0xdf, 0xa3)) return text(16, 60).includes('webm') ? 'webm' : 'mkv';
   if (text(0, 3) === 'FLV') return 'flv';
+  if (/%PDF-\d/.test(text(0, 64))) return 'pdf';
   return null;
 }
 
