@@ -1,4 +1,5 @@
 // Small helpers for building the page.
+import { ROOT } from './root.ts';
 
 type Child = Node | string | number | null | undefined | false;
 type Props = Record<string, string | number | boolean | undefined | ((e: any) => void)>;
@@ -24,7 +25,7 @@ export function icon(path: string): Node {
   return t.content.firstChild!;
 }
 
-export const art = (family: string) => h('img', { src: `./${family}.webp`, alt: '', width: 400, height: 400, class: 'art' });
+export const art = (family: string) => h('img', { src: `${ROOT}${family}.webp`, alt: '', width: 400, height: 400, class: 'art' });
 export const plural = (n: number, word = 'file') => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function weight(bytes: number): string {

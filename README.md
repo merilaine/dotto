@@ -153,6 +153,8 @@ To add a format yourself:
 2. Teach Dotto to read or write it in `src/image`, `src/media`, `src/data` or `src/pdf`.
 3. Add a test in `tests`, then run `npm run check` and `npm test`.
 
+Pages such as [HEIC to JPG](https://merilaine.github.io/dotto/heic-to-jpg/) are listed in `pages/list.ts`. Each one opens Dotto with its own start and its own text, and everything else is made while building.
+
 ## Thanks to
 
 [FFmpeg](https://ffmpeg.org) and [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm), [Mediabunny](https://github.com/Vanilagy/mediabunny), [PDF.js](https://mozilla.github.io/pdf.js/), [qpdf](https://qpdf.org), [libheif](https://github.com/strukturag/libheif), [LibRaw](https://www.libraw.org), [jSquash](https://github.com/jamsinclair/jSquash), [SheetJS](https://sheetjs.com), [IS-Net](https://github.com/xuebinqin/DIS), [gifsicle](https://www.lcdf.org/gifsicle/) and many others.

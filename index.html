@@ -8,8 +8,10 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
+    <!-- The parts between marks like these are filled in by pages/make.ts. -->
+    <!--head-->
     <title>Dotto: free file converter</title>
-    <meta name="description" content="Convert photos, video, music and spreadsheets, remove backgrounds, make files smaller and put PDFs together. Free, open source, and your files are never uploaded." />
+    <!--/head-->
     <meta name="theme-color" content="#E6E9F1" />
     <script src="./theme.js"></script>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -33,6 +35,7 @@
     </header>
 
     <main id="home">
+      <!--start-->
       <h1>Drop a file.<br />Get the format you need.</h1>
       <p class="mono lead">Free and open source. Files are converted on your device and never uploaded.</p>
 
@@ -71,6 +74,7 @@
           <button class="cta" data-pick="pdf" type="button">Choose PDFs</button>
         </article>
       </section>
+      <!--/start-->
 
       <section id="formats">
         <div class="find">
@@ -83,6 +87,7 @@
         <div id="results" aria-live="polite" hidden></div>
         <div id="cards"></div>
       </section>
+      <!--links--><!--/links-->
       <footer class="mono">Dotto is open source.<span data-github-text hidden> Read the code on <a data-github>GitHub</a>.</span><br /><a href="./third-party.txt">Licenses of the packages Dotto uses</a></footer>
     </main>
 

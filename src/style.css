@@ -103,6 +103,7 @@ main { max-width: 1312px; margin: 0 auto; padding: 0 24px; }
 .drop-text h2 { font-size: clamp(36px, 4.2vw, 56px); line-height: 1.04; }
 .drop-text p { margin: 14px 0 28px; max-width: 400px; font-size: 20px; }
 .choose { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.drop-text h2 + .choose { margin-top: 30px; }
 .choose .outline { min-height: 60px; padding: 0 28px; font-size: 20px; }
 .drop-text .folder-hint { margin: 14px 0 0; font-size: 16px; }
 .drop-art { margin-top: clamp(-150px, calc(900px - 100vw), 0px); }
@@ -114,6 +115,21 @@ main { max-width: 1312px; margin: 0 auto; padding: 0 24px; }
 .tools h2 { margin: 26px 12px 0; font-size: clamp(30px, 2.7vw, 36px); line-height: 1.06; }
 .tools p { flex: 1; max-width: 440px; margin: 12px 12px 26px; font-size: 19px; }
 .tools .cta { margin: 0 12px; }
+
+/* The text on pages such as heic-to-jpg/ */
+.about { margin-top: 16px; padding: 12px clamp(24px, 5vw, 68px); border-radius: 36px; background: var(--card); }
+.about div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 8px 48px; padding: 30px 0; }
+.about div + div { border-top: 1px solid var(--rule); }
+.about h2 { font-size: clamp(24px, 2.4vw, 30px); line-height: 1.15; }
+.about p { max-width: 620px; font-size: 19px; }
+.drop-art:is(.background, .smaller, .pdf) { margin-top: 0; }
+.drop-art:is(.background, .smaller, .pdf) img { border-radius: 24px; }
+
+.also { padding-top: 104px; }
+.also h2 { font-size: clamp(30px, 3.2vw, 42px); line-height: 1.05; }
+.also ul { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; list-style: none; }
+.also a { display: flex; align-items: center; min-height: 48px; padding: 0 20px; border: 2px solid transparent; border-radius: 999px; background: var(--card); font-weight: 600; text-decoration: none; }
+.also a:hover { border-color: var(--ink); color: var(--ink); }
 
 #formats { padding-top: 104px; }
 .find { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px 48px; }
@@ -263,7 +279,9 @@ footer { padding: 72px 0 40px; line-height: 2; }
   .drop { border-radius: 28px; }
   .drop-inner { border-radius: 20px; padding: 28px 20px; }
   .cta { width: 100%; }
-  #formats { padding-top: 72px; }
+  #formats, .also { padding-top: 72px; }
+  .about { padding: 4px 20px; border-radius: 28px; }
+  .about div { grid-template-columns: 1fr; padding: 22px 0; }
   #results { padding: 8px 20px; }
   #files > li { padding: 16px 18px; border-radius: 24px; }
   .to { flex: 1 1 auto; justify-content: space-between; }

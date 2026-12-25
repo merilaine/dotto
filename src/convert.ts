@@ -1,5 +1,6 @@
 import { FORMATS, type FormatId } from './formats.ts';
 import { startWorker } from './guard.ts';
+import { ROOT } from './root.ts';
 import workerUrl from './worker.ts?worker&url';
 import type { Answer, Bytes, Clip, CutOptions, Job, JobSettings, Made, Report, Result, Size } from './types.ts';
 
@@ -160,7 +161,7 @@ export async function convert(file: File, from: FormatId, to: FormatId, { cut = 
   const moving = from === 'gif' && !cut && ['gif', 'webp', 'mp4', 'webm'].includes(to);
   const media = moving || ['video', 'audio'].includes(FORMATS[from].family);
   const at = media ? lane('media') : cut ? lane('cut') : freest();
-  const job: Job = { id: nextId++, from, to, cut, mask, logo, changes, touch, size, clip, settings, base: document.baseURI };
+  const job: Job = { id: nextId++, from, to, cut, mask, logo, changes, touch, size, clip, settings, base: ROOT };
   const before = at.last;
   let next = () => {};
   at.last = new Promise<void>((resolve) => (next = resolve));

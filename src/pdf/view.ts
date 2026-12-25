@@ -2,6 +2,7 @@
 import type { PDFDocumentProxy, PDFWorker } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?worker&url';
 import { startWorker } from '../guard.ts';
+import { ROOT } from '../root.ts';
 
 type Library = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 let loading: Promise<{ pdfjs: Library; worker: PDFWorker }> | null = null;
@@ -23,7 +24,7 @@ export class LockedError extends Error {}
 
 export async function openPdf(blob: Blob, password?: string): Promise<PDFDocumentProxy> {
   const { pdfjs, worker } = await library();
-  const parts = new URL('pdf/', document.baseURI).href;
+  const parts = `${ROOT}pdf/`;
   try {
     return await pdfjs.getDocument({
       data: new Uint8Array(await blob.arrayBuffer()),

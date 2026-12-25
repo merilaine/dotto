@@ -6,6 +6,7 @@ import { fromDrop, fromPicker, inOrder, type Found } from './folders.ts';
 import { LANES, convert, rest, zip } from './convert.ts';
 import { timeLeft } from './media/time.ts';
 import * as pdf from './pdf/tool.ts';
+import { ROOT } from './root.ts';
 import { SETTINGS, changed, loadSettings, normal, plainValues, saveSettings, type Field } from './settings.ts';
 import type { Change, Clip, FamilyId, JobSettings, Result, Size, ToolName } from './types.ts';
 import { $, art, h, icon, plural, save, weight } from './ui.ts';
@@ -63,7 +64,7 @@ interface Item {
 type Known = Item & { from: FormatId };
 const isKnown = (item: Item): item is Known => item.from !== null;
 interface Choice {
-  from: FormatId;
+  from: FormatId[];
   to: FormatId;
 }
 
@@ -73,7 +74,7 @@ const ABOUT: Record<ToolName, About> = {
     intro: 'Photos, videos, music and spreadsheets.',
     empty: 'One file or hundreds of photos at once. Dotto recognises each one and suggests the best format.',
     choose: 'Choose files',
-    art: './hero.webp',
+    art: 'hero',
     drop: 'Drop to convert',
     families: ['images', 'video', 'audio', 'data'],
   },
@@ -82,7 +83,7 @@ const ABOUT: Record<ToolName, About> = {
     intro: 'Works best when the person or object is easy to see.',
     empty: 'Dotto finds the person or object in each photo and cuts it out. It starts right away.',
     choose: 'Choose photos',
-    art: './cutout.webp',
+    art: 'cutout',
     drop: 'Drop to remove the background',
     families: ['images'],
     auto: true,
@@ -92,7 +93,7 @@ const ABOUT: Record<ToolName, About> = {
     intro: 'Photos, GIFs, videos and music.',
     empty: 'Dotto saves your files again so that they weigh less and still look good. It starts right away.',
     choose: 'Choose files',
-    art: './smaller.webp',
+    art: 'smaller',
     drop: 'Drop to make smaller',
     families: ['images', 'video', 'audio'],
     auto: true,
@@ -103,7 +104,7 @@ const ABOUT: Record<ToolName, About> = {
     intro: 'Merge files, and move, turn or delete pages.',
     empty: 'Drop two or more PDFs to get one, or just one to change its pages. Photos can become pages too, as many as you like.',
     choose: 'Choose PDFs or photos',
-    art: './pdf.webp',
+    art: 'pdf',
     drop: 'Drop to add pages',
     families: ['images'],
   },
@@ -120,6 +121,12 @@ let current: ToolName | null = null; // the name of the open tool, or null on th
 let nextId = 1;
 let wanted: Choice | null = null; // chosen on the home page, e.g. "HEIC to JPG"
 
+// A page such as heic-to-jpg/ says in <html> what it is for, see pages/make.ts.
+const { tool: pageTool = 'convert', from: pageFrom, to: pageTo } = document.documentElement.dataset;
+const home = isTool(pageTool) ? pageTool : 'convert';
+const usual: Choice | null = pageFrom && pageTo ? { from: pageFrom.split(' ') as FormatId[], to: pageTo as FormatId } : null;
+const homeTitle = document.title;
+
 /* ---------- Adding files ---------- */
 
 const picker = $<HTMLInputElement>('#picker');
@@ -129,7 +136,7 @@ let pickFor: ToolName = 'convert';
 function pick(name: ToolName, choice: Choice | null = null) {
   pickFor = name;
   wanted = choice;
-  const ids: FormatId[] = choice ? [choice.from] : name === 'convert' ? [] : readable.filter((id) => ABOUT[name].families.includes(FORMATS[id].family));
+  const ids: FormatId[] = choice ? choice.from : name === 'convert' ? [] : readable.filter((id) => ABOUT[name].families.includes(FORMATS[id].family));
   if (name === 'pdf') ids.unshift('pdf');
   picker.accept = ids.flatMap((id) => (FORMATS[id].accept ?? FORMATS[id].ext).map((e) => `.${e}`)).join(',');
   picker.value = '';
@@ -182,7 +189,7 @@ function newItem(name: ListName, { file, folder, from }: Found & { from: FormatI
 // In a folder there is often something else as well. That is left out with a
 // short note, instead of an error for every file.
 async function addFiles(name: ToolName, found: Found[], asked = false) {
-  const choice = wanted;
+  const choice = wanted ?? usual;
   wanted = null;
   const folders = asked || found.some((f) => f.folder);
   if (!found.length && !folders) return;
@@ -218,7 +225,7 @@ let depth = 0;
 const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files');
 function toolUnder({ target }: DragEvent): ToolName {
   const name = target instanceof Element ? target.closest<HTMLElement>('[data-tool]')?.dataset.tool : undefined;
-  return name && isTool(name) ? name : (current ?? 'convert');
+  return name && isTool(name) ? name : (current ?? home);
 }
 addEventListener('dragenter', (e) => {
   if (!hasFiles(e)) return;
@@ -247,7 +254,7 @@ addEventListener('drop', (e) => {
 addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files ?? [])];
   wanted = null;
-  if (files.length) addFiles(current ?? 'convert', fromPicker(files));
+  if (files.length) addFiles(current ?? home, fromPicker(files));
 });
 
 /* ---------- Working through the list ---------- */
@@ -781,7 +788,7 @@ function render(focusKey?: string) {
   if (!has) {
     $('#empty-text').textContent = about.empty;
     $('#empty-choose').textContent = about.choose;
-    $<HTMLImageElement>('#empty-art').src = about.art;
+    $<HTMLImageElement>('#empty-art').src = `${ROOT}${about.art}.webp`;
   }
   renderSettings();
   renderAll();
@@ -817,7 +824,7 @@ $('#clear').addEventListener('click', () => {
   render();
   $('#heading').focus({ preventScroll: true });
 });
-document.querySelectorAll<HTMLElement>('[data-pick]').forEach((b) => b.addEventListener('click', () => pick(b.dataset.pick as ToolName)));
+document.querySelectorAll<HTMLElement>('[data-pick]').forEach((b) => b.addEventListener('click', () => pick(b.dataset.pick as ToolName, usual)));
 document.querySelectorAll<HTMLElement>('[data-folder]').forEach((b) => b.addEventListener('click', () => pickFolder(b.dataset.folder as ToolName)));
 
 /* ---------- Home page ---------- */
@@ -834,7 +841,7 @@ function renderCards() {
           h('div', {}, h('h3', {}, f.label), h('div', { class: 'mono small' }, plural(ids.length, 'format'))),
           art(f.id)),
         h('div', { class: 'popular' }, f.popular.map(([from, to]) =>
-              h('button', { type: 'button', onclick: () => pick('convert', { from, to }) }, `${label(from)} to ${label(to)}`, arrow()))),
+              h('button', { type: 'button', onclick: () => pick('convert', { from: [from], to }) }, `${label(from)} to ${label(to)}`, arrow()))),
         f.planned && h('p', { class: 'planned' }, `${f.planned.slice(0, 3).join(', ')} and ${f.planned.length - 3} more will follow.`),
         open && h('div', { class: 'chips' }, ids.map((id) =>
           h('button', { type: 'button', class: 'chip', onclick: () => search(label(id)) }, label(id)))),
@@ -893,7 +900,7 @@ function renderResults() {
       h('div', { class: 'result' },
         h('div', { class: 'who' }, art(FORMATS[id].family), h('div', {}, h('div', { class: 'result-name' }, label(id)), h('div', { class: 'mono small' }, FAMILIES.find((f) => f.id === FORMATS[id].family)?.label))),
         h('div', { class: 'chips' }, h('span', { class: 'mono' }, 'to'), to.map((t) =>
-          h('button', { type: 'button', class: 'chip', 'aria-label': `Convert ${label(id)} to ${label(t)}`, onclick: () => pick('convert', { from: id, to: t }) }, label(t)))))),
+          h('button', { type: 'button', class: 'chip', 'aria-label': `Convert ${label(id)} to ${label(t)}`, onclick: () => pick('convert', { from: [id], to: t }) }, label(t)))))),
     ...(list.length || words.includes('pdf') ? [] : [h('p', {}, planned ? `Dotto cannot open ${first.toUpperCase()} files yet, but it is planned.` : 'Dotto cannot do that conversion yet. Check the spelling or try another format.')]),
   );
 }
@@ -908,7 +915,7 @@ function route() {
   current = isTool(name) ? name : null;
   $('#home').hidden = current !== null;
   $('#tool').hidden = current === null;
-  document.title = current ? `${ABOUT[current].title} | Dotto` : 'Dotto: free file converter';
+  document.title = current ? `${ABOUT[current].title} | Dotto` : homeTitle;
   document.querySelectorAll<HTMLAnchorElement>('.top nav a').forEach((a) => {
     if (current && a.hash === `#${current}`) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -920,6 +927,11 @@ function route() {
   }
 }
 addEventListener('hashchange', route);
+
+// The browser asks before it leaves the page while files are being converted.
+addEventListener('beforeunload', (e) => {
+  if (pdf.busy() || Object.values(TOOLS).some((t) => t.busy)) e.preventDefault();
+});
 
 // On GitHub Pages (name.github.io/dotto) the link to the code works itself out.
 // On your own domain, put the address of the repository here.
