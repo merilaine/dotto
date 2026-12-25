@@ -154,13 +154,13 @@ interface Options extends CutOptions {
 }
 
 export async function convert(file: File, from: FormatId, to: FormatId, { cut = false, mask, logo, changes, touch, size = 'best', clip = null, settings = {}, onlySmaller = false, report = () => {}, signal }: Options = {}): Promise<Result> {
-  if (from === 'pdf') {
+  if (from === 'pdf' && to !== 'pdf') {
     const { exportPdf } = await import('./pdf/export.ts');
     return finish(file, to, await exportPdf(file, to, { report, signal, settings }));
   }
   const moving = from === 'gif' && !cut && ['gif', 'webp', 'mp4', 'webm'].includes(to);
   const media = moving || ['video', 'audio'].includes(FORMATS[from].family);
-  const at = media ? lane('media') : cut ? lane('cut') : freest();
+  const at = media ? lane('media') : from === 'pdf' ? lane('pdf') : cut ? lane('cut') : freest();
   const job: Job = { id: nextId++, from, to, cut, mask, logo, changes, touch, size, clip, settings, base: ROOT };
   const before = at.last;
   let next = () => {};
@@ -175,8 +175,8 @@ export async function convert(file: File, from: FormatId, to: FormatId, { cut = 
     if (from === 'svg') {
       job.bitmap = await drawSvg(file);
       transfer.push(job.bitmap);
-    } else if (media) {
-      job.file = file; // read piece by piece, so big videos fit
+    } else if (media || from === 'pdf') {
+      job.file = file; // read piece by piece, so big files fit
     } else {
       try {
         job.bytes = new Uint8Array(await file.arrayBuffer());
@@ -198,7 +198,7 @@ export async function convert(file: File, from: FormatId, to: FormatId, { cut = 
     next();
   }
   // A new worker now and then, because some packages never give memory back.
-  if (media ? file.size > 50_000_000 : !cut && ++at.done >= 40) stop(at);
+  if (media || from === 'pdf' ? file.size > 50_000_000 : !cut && ++at.done >= 40) stop(at);
   return finish(file, to, files, { cut, onlySmaller });
 }
 
@@ -211,6 +211,6 @@ async function finish(file: File, to: FormatId, files: Made[], { cut = false, on
   }));
   // Some files are already as small as they get. Then the original is the best one.
   if (onlySmaller && out[0].blob.size >= file.size) return { name: file.name, blob: file, same: true };
-  if (out.length === 1) return { ...out[0], preview: files[0].preview, mask: files[0].mask };
+  if (out.length === 1) return { ...out[0], preview: files[0].preview, mask: files[0].mask, note: files[0].note };
   return { name: `${base}.zip`, blob: await zip(out) };
 }

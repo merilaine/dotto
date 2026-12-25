@@ -12,7 +12,7 @@ function canvasOf(image: ImageData): OffscreenCanvas {
   return canvas;
 }
 
-function pixels(bitmap: ImageBitmap): ImageData {
+export function pixels(bitmap: ImageBitmap): ImageData {
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('This image is too large for your browser.');
@@ -146,7 +146,7 @@ const LEVEL: Partial<Record<Size, { how: How; side: number }>> = {
 };
 const BEST = howTo(92);
 
-function shrink(image: ImageData, side: number): ImageData {
+export function shrink(image: ImageData, side: number): ImageData {
   const k = side / Math.max(image.width, image.height);
   if (k >= 1) return image;
   // Halve step by step, which keeps fine detail clean.

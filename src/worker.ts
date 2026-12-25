@@ -14,7 +14,8 @@ self.onmessage = async ({ data: job }: MessageEvent<Job>) => {
     // An animated GIF that should keep moving is treated like a video.
     const moving = job.from === 'gif' && !job.cut && ['gif', 'webp', 'mp4', 'webm'].includes(job.to);
     let files: Made[];
-    if (family === 'data') files = await (await import('./data/index.ts')).convertData(job);
+    if (job.from === 'pdf') files = await (await import('./pdf/smaller.ts')).shrinkPdf(job, report);
+    else if (family === 'data') files = await (await import('./data/index.ts')).convertData(job);
     else if (family === 'images' && !moving) files = await (await import('./image/index.ts')).convertImage(job, report);
     else files = await (await import('./media/index.ts')).convertMedia(job, report);
     if (files.some((f) => !f.bytes?.length)) throw new Error('Your browser could not save this format.');

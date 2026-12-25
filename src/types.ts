@@ -95,6 +95,7 @@ export interface Made {
   bytes: Bytes;
   preview?: Blob;
   mask?: Bytes;
+  note?: string; // something people should know about the file
 }
 
 export type Answer =
@@ -111,4 +112,5 @@ export interface Result {
   same?: boolean; // the original, because it could not get smaller
   under?: boolean; // it was small enough from the start
   kept?: boolean; // it already had the format
+  note?: string;
 }

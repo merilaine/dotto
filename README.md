@@ -45,7 +45,7 @@ Free, in your browser, and your files never leave your device.
     <td width="50%" valign="top">
       <a href="https://merilaine.github.io/dotto/#smaller"><img src="public/smaller.webp" alt="" width="100%"></a><br><br>
       <b><a href="https://merilaine.github.io/dotto/#smaller">Make smaller</a></b><br>
-      Drop photos, GIFs, videos or music and see how much space you save. Too big still? Choose "Smallest".
+      Drop photos, PDFs, GIFs, videos or music and see how much space you save. Too big still? Choose "Smallest".
     </td>
     <td width="50%" valign="top">
       <a href="https://merilaine.github.io/dotto/#pdf"><img src="public/pdf.webp" alt="" width="100%"></a><br><br>
@@ -69,6 +69,7 @@ Free, in your browser, and your files never leave your device.
 - **The sound of a video as MP3.** Song titles and covers stay where the format allows it.
 - **Hundreds of photos at once.** Drop a folder, choose one format for all of them and get a ZIP with the same folders inside.
 - **PDF to Word**, to plain text, or to one picture for each page.
+- **A PDF that is too heavy** for an email or a form. Text stays text, and only the pictures get lighter.
 - **Tables** between Excel, LibreOffice, CSV, JSON, XML and YAML, in any direction.
 
 ## Yours to adjust
@@ -110,7 +111,7 @@ Yes. There is no server that could receive your files. They stay in your own bro
 - Video and sound need a one-time download of about 13 MB, removing backgrounds about 50 MB, and PDFs about 3 MB.
 - Several photos are converted at the same time when the computer has enough processor cores.
 - GIF files are heavy by nature. The same clip as animated WebP is about three times smaller, and as MP4 many times smaller.
-- "Smallest" also limits photos to 2048 pixels and videos to 720p.
+- "Smallest" also limits photos to 2048 pixels and videos to 720p. In PDFs, pictures keep 150 dots for every inch of paper, or 100 with "Smallest".
 - If a file cannot get smaller, Dotto says so and leaves it as it was.
 - Changing only the container, such as MP4 to MOV, copies the video without losing quality.
 
@@ -121,6 +122,7 @@ Yes. There is no server that could receive your files. They stay in your own bro
 
 - Photo details such as the camera model and location are not copied to the new file.
 - PDF to Word keeps text, headings, lists, pictures and simple tables. Columns become one, a complicated layout may shift, and a scan stays a picture because it contains no text.
+- Making a PDF smaller only changes its pictures. Those for a printing house (CMYK), fax pages and pictures with a fixed set of colours stay as they are.
 - Pages keep their links and bookmarks when PDFs are put together. The text on a page cannot be changed. A digital signature is no longer valid afterwards.
 - PSD layers are merged. Animated GIFs keep moving only as GIF, WebP, MP4 or WebM.
 - Spreadsheets keep values and formulas between XLSX, XLS and ODS, but not colours, fonts and charts.

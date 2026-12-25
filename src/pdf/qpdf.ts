@@ -10,6 +10,7 @@ export interface Qpdf {
     mount(kind: object, options: { blobs: { name: string; data: Blob }[] }, path: string): void;
     writeFile(path: string, data: string | Uint8Array): void;
     readFile(path: string): Bytes;
+    unlink(path: string): void;
   };
   callMain(args: string[]): number; // gives 0 when all went well
 }

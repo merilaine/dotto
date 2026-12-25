@@ -90,12 +90,12 @@ const ABOUT: Record<ToolName, About> = {
   },
   smaller: {
     title: 'Make files smaller',
-    intro: 'Photos, GIFs, videos and music.',
+    intro: 'Photos, PDFs, GIFs, videos and music.',
     empty: 'Dotto saves your files again so that they weigh less and still look good. It starts right away.',
     choose: 'Choose files',
     art: 'smaller',
     drop: 'Drop to make smaller',
-    families: ['images', 'video', 'audio'],
+    families: ['images', 'video', 'audio', 'documents'],
     auto: true,
   },
   // This one works with pages instead of files, see src/pdf/tool.ts.
@@ -380,7 +380,7 @@ async function saveOnWhite({ result: { name, blob } }: Finished) {
 
 /* ---------- One row for each file ---------- */
 
-const less = (before: number, after: number) => `${Math.round((1 - after / before) * 100)}% smaller`;
+const less = (before: number, after: number) => `${Math.min(99, Math.round((1 - after / before) * 100))}% smaller`;
 
 function segments<T extends string>(item: Item, options: [T, string][], value: T, onpick: (id: T) => void, label = 'File size') {
   return h('div', { class: 'sizes', role: 'group', 'aria-label': label }, options.map(([id, text]) =>
@@ -498,11 +498,13 @@ function noteOf(name: ListName, item: Item): string {
   if (['failed', 'unsupported'].includes(item.status) || item.result?.same) return '';
   if (name === 'convert') return item.hint ?? noteFor(item.from, item.to);
   if (name === 'background') return item.from === 'gif' ? 'Only the first frame of an animated GIF is used.' : '';
+  if (item.result?.note) return item.result.note;
   if (item.from !== item.to) return `The new file is ${['mp3', 'mp4'].includes(item.to) ? 'an' : 'a'} ${label(item.to)}.`;
   if (item.from === 'gif') return 'For a much smaller file, convert the GIF to MP4 instead.';
   if (item.size === 'tiny' && !settings.smaller.limit && !chosenLook('smaller', item)) {
     if (item.family === 'images') return 'Also limits the picture to 2048 pixels.';
     if (item.family === 'video') return 'Also limits the video to 720p.';
+    if (item.from === 'pdf') return 'Good for reading on a screen. For printing, choose Smaller.';
   }
   return '';
 }
@@ -880,7 +882,7 @@ function renderResults() {
     h('div', { class: 'who wide' }, art(family), h('div', { class: 'result-name' }, ABOUT[name].title)),
     h('button', { type: 'button', class: 'outline', onclick: () => pick(name) }, ABOUT[name].choose));
   if (tool) {
-    $('#results').replaceChildren(offer(tool, tool === 'pdf' ? 'documents' : 'images'));
+    $('#results').replaceChildren(offer(tool, tool === 'pdf' || words.includes('pdf') ? 'documents' : 'images'));
     return;
   }
   const found = readable

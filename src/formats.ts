@@ -169,6 +169,7 @@ const SMALLER: Partial<Record<FamilyId, { keep: FormatId[]; other: FormatId }>> 
   images: { keep: ['jpg', 'png', 'webp', 'avif', 'jxl', 'gif'], other: 'jpg' },
   video: { keep: ['mp4', 'mov', 'webm', 'mkv'], other: 'mp4' },
   audio: { keep: ['mp3', 'm4a', 'ogg', 'aac', 'opus'], other: 'mp3' },
+  documents: { keep: ['pdf'], other: 'pdf' },
 };
 
 export function smallerFormat(from: FormatId): FormatId | null {
