@@ -130,7 +130,7 @@ Yes. There is no server that could receive your files. They stay in your own bro
 
 ## Run it on your computer
 
-You need [Node.js](https://nodejs.org) 22.12 or newer.
+You need [Node.js](https://nodejs.org) 22.18 or newer.
 
 **Windows:** download the project and double-click `start.bat`.
 
@@ -141,7 +141,7 @@ npm install
 npm run dev
 ```
 
-`npm test` runs the tests, and `npm run build` makes the finished website in `dist`.
+Dotto is written in TypeScript, without a framework. `npm run check` looks for mistakes in the types, `npm test` runs the tests, and `npm run build` makes the finished website in `dist`.
 
 ## Help out
 
@@ -149,9 +149,9 @@ Found a file that does not convert, or miss a format? [Open an issue](https://gi
 
 To add a format yourself:
 
-1. Add it to the list in `src/formats.js`. The search, the cards and the format picker update themselves.
+1. Add it to the list in `src/formats.ts`. The search, the cards and the format picker update themselves.
 2. Teach Dotto to read or write it in `src/image`, `src/media`, `src/data` or `src/pdf`.
-3. Add a test in `tests`.
+3. Add a test in `tests`, then run `npm run check` and `npm test`.
 
 ## Thanks to
 
